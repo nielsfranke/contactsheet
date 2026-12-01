@@ -1,11 +1,11 @@
 # ContactSheet ML sidecar — CPU-only ONNX inference. No PyTorch (that's the whole point: it keeps
 # the image small enough to ship as an optional add-on).
-fastapi==0.162.0
-uvicorn[standard]==0.54.0
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
 onnxruntime==1.31.1
 huggingface_hub==2.3.0
 Pillow==13.0.0
-numpy==2.5.4
+numpy==2.5.5
 # No `transformers`: 5.x image processors hard-require PyTorch/Torchvision (which would defeat the
 # purpose of this container) and the 4.x line ended at 4.57.6, so its advisories are unfixable by
 # pin. runtime.py does the two things we used itself — SigLIP image pre-processing in NumPy, and

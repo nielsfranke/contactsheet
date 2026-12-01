@@ -1,29 +1,29 @@
-fastapi==0.162.0
+fastapi==0.165.0
 # Pinned explicitly (normally a transitive dep of fastapi): the 0.41.x starlette that older
 # fastapi pulled had several CVEs (DoS + multipart). 1.x clears them; fastapi 0.142 supports 1.7.
 starlette==1.10.0
-uvicorn[standard]==0.54.0
-sqlalchemy==2.1.6
+uvicorn[standard]==0.55.0
+sqlalchemy==2.1.9
 alembic==1.20.1
-pydantic==2.14.1
-pydantic-settings==2.16.2
+pydantic==2.14.4
+pydantic-settings==2.16.3
 PyJWT==2.15.1
 bcrypt==5.0.0
-python-multipart==0.0.32
+python-multipart==0.0.34
 Pillow==13.0.0
 # Camera-RAW preview extraction (rawpy.extract_thumb pulls the embedded JPEG — no full demosaic).
 # Wheels bundle libraw, so no system packages are needed. NumPy (below) covers the bitmap-thumb path.
-rawpy==0.27.1
+rawpy==0.28.0
 slowapi==0.1.10
-apprise==2.1.0
+apprise==2.3.0
 # Streaming ZIP downloads: generates the archive on the fly (no temp file) and, in sized mode with
 # STORED, exposes the exact total length up front so the response can set a real Content-Length.
 zipstream-ng==1.9.3
 # Semantic search: NumPy powers the brute-force cosine ranking over stored embeddings; httpx is
 # the client for the optional ML sidecar. The encoder model itself lives in the sidecar image, not
 # here — the backend stays free of any ML runtime.
-numpy==2.5.4
-httpx==0.28.1
+numpy==2.5.5
+httpx==0.29.0
 # Optional error tracking: dormant unless SENTRY_DSN is set (see app/observability.py). Pure-Python,
 # its transitive deps (certifi/urllib3) are already present. Works against self-hosted Sentry/GlitchTip.
 sentry-sdk==2.73.0
