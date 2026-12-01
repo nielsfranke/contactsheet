@@ -12,6 +12,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.14.2] - 2026-12-01
+
+Dependency update with a security fix. No migration.
+
+### Security
+
+- **Next.js 16.4.3 → 16.4.6**, closing several advisories (cache disclosure with `use cache`,
+  SVG rejection bypass in image optimization, response injection when forwarding fetched
+  responses, HttpOnly cookie exposure on Edge routes).
+
+### Changed
+
+- Backend: fastapi 0.165, SQLAlchemy 2.1.9, pydantic 2.14.4, python-multipart 0.0.34,
+  uvicorn 0.55, httpx 0.29, numpy 2.5.5, apprise 2.3, rawpy 0.28.
+- ML sidecar: fastapi 0.165, uvicorn 0.55, numpy 2.5.5.
+- Frontend: react-query, react-virtual, lucide-react, next-intl, zustand, tailwind-merge,
+  intl-localematcher 0.10.
+
 ## [1.14.1] - 2026-11-16
 
 Lightbox fix and refreshed documentation. No migration.
