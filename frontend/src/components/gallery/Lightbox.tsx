@@ -26,6 +26,8 @@ import { LightboxZoomControl } from "./LightboxZoomControl";
 import { photoSrc as resolvePhotoSrc, variantSrc as resolveVariantSrc } from "./lightbox-image-src";
 import type { Anchor, ColorFlag, CollabFeatures, LightboxBackdrop, LightboxZoomMax, Rating } from "@/lib/types";
 import { showsFlags, showsStars } from "@/lib/types";
+import { patchImageInLists } from "@/lib/image-cache";
+import { markOwnImageWrite } from "@/lib/realtime-refetch-guard";
 import {
   X,
   ChevronLeft,
@@ -338,11 +340,12 @@ export function Lightbox({
       if (!shareToken) throw new Error("no token");
       return api.public.flagImage(shareToken, image.id, flag, galleryToken);
     },
-    onMutate: (flag) => setLocalFlag(flag),
-    onSuccess: () =>
-      qc.invalidateQueries({
-        queryKey: adminGalleryId ? ["gallery-images", adminGalleryId] : ["public-images"],
-      }),
+    onMutate: (flag) => {
+      markOwnImageWrite(image.id);
+      setLocalFlag(flag);
+    },
+    onSuccess: (updated) =>
+      patchImageInLists(qc, adminGalleryId ? ["gallery-images", adminGalleryId] : ["public-images"], updated),
     onError: () => setLocalFlag(image.color_flag),
   });
 
@@ -365,11 +368,12 @@ export function Lightbox({
       if (!shareToken) throw new Error("no token");
       return api.public.rateImage(shareToken, image.id, rating, galleryToken);
     },
-    onMutate: (rating) => setLocalRating(rating),
-    onSuccess: () =>
-      qc.invalidateQueries({
-        queryKey: adminGalleryId ? ["gallery-images", adminGalleryId] : ["public-images"],
-      }),
+    onMutate: (rating) => {
+      markOwnImageWrite(image.id);
+      setLocalRating(rating);
+    },
+    onSuccess: (updated) =>
+      patchImageInLists(qc, adminGalleryId ? ["gallery-images", adminGalleryId] : ["public-images"], updated),
     onError: () => setLocalRating(image.rating),
   });
 

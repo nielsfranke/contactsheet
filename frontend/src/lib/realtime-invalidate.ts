@@ -25,21 +25,35 @@ export interface CoalescedInvalidator {
 
 export const REALTIME_FLUSH_MS = 400;
 
-export function createCoalescedInvalidator(
-  flush: (queryKey: QueryKey) => void,
+/**
+ * Slower window for the expensive admin queries (the whole gallery tree, the detail endpoint)
+ * that a bulk upload pokes with one "image" signal per processed photo: their counts can lag a
+ * few seconds, while the image grid itself keeps the snappy default.
+ */
+export const REALTIME_SLOW_FLUSH_MS = 3000;
+
+/**
+ * `snapshot` (optional) is taken when a key is *first* queued in a window and handed to `flush`
+ * — it lets the flush ask "has this query already been refetched since the signal arrived?"
+ * (see lib/realtime-refetch-guard.ts).
+ */
+export function createCoalescedInvalidator<S = undefined>(
+  flush: (queryKey: QueryKey, snapshot: S) => void,
   flushMs: number = REALTIME_FLUSH_MS,
+  snapshot?: (queryKey: QueryKey) => S,
 ): CoalescedInvalidator {
-  const pending = new Map<string, QueryKey>();
+  const pending = new Map<string, { qk: QueryKey; snap: S }>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   return {
     invalidate(queryKey) {
-      pending.set(JSON.stringify(queryKey), queryKey);
+      const id = JSON.stringify(queryKey);
+      if (!pending.has(id)) pending.set(id, { qk: queryKey, snap: snapshot?.(queryKey) as S });
       if (timer) return;
       timer = setTimeout(() => {
         timer = undefined;
-        const keys = [...pending.values()];
+        const entries = [...pending.values()];
         pending.clear();
-        for (const qk of keys) flush(qk);
+        for (const { qk, snap } of entries) flush(qk, snap);
       }, flushMs);
     },
     dispose() {

@@ -7,6 +7,8 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ColorFlag, CollabFeatures, GridPresentation, ImageResponse, LayoutType } from "@/lib/types";
 import { showsFlags, showsStars } from "@/lib/types";
+import { patchImageInLists } from "@/lib/image-cache";
+import { markOwnImageWrite } from "@/lib/realtime-refetch-guard";
 import { useLightboxStore, type LightboxIntent } from "@/store/lightbox";
 import { api } from "@/lib/api";
 import { GAP_PX, JUSTIFIED_ROW_HEIGHT, cornerRounding, gridSizes, imageAspect, previewSrcSet, withGalleryToken } from "@/lib/gridLayout";
@@ -294,8 +296,11 @@ const PhotoTile = memo(function PhotoTile({
       if (!shareToken) throw new Error("no token");
       return api.public.flagImage(shareToken, img.id, flag, galleryToken);
     },
-    onMutate: (flag) => setLocalFlag(flag),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["public-images"] }),
+    onMutate: (flag) => {
+      markOwnImageWrite(img.id);
+      setLocalFlag(flag);
+    },
+    onSuccess: (updated) => patchImageInLists(qc, ["public-images"], updated),
     onError: () => setLocalFlag(img.color_flag),
   });
 
@@ -313,8 +318,11 @@ const PhotoTile = memo(function PhotoTile({
       if (!shareToken) throw new Error("no token");
       return api.public.rateImage(shareToken, img.id, rating, galleryToken);
     },
-    onMutate: (rating) => setLocalRating(rating),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["public-images"] }),
+    onMutate: (rating) => {
+      markOwnImageWrite(img.id);
+      setLocalRating(rating);
+    },
+    onSuccess: (updated) => patchImageInLists(qc, ["public-images"], updated),
     onError: () => setLocalRating(img.rating),
   });
 

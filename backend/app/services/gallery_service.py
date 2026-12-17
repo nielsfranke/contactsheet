@@ -193,11 +193,7 @@ def public_branding_asset_path(db: Session, share_token: str, kind: str) -> tupl
     """(gallery, filesystem path) of a gallery's uploaded header/cover for the access-checked public
     route. 404 when unknown/absent, 410 when expired — the caller runs the password check."""
     subdir, attr = _BRANDING_KINDS[kind]
-    gallery = gallery_repo.get_by_share_token(db, share_token)
-    if not gallery:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gallery not found")
-    if _is_expired(gallery):
-        raise CodedHTTPException(status_code=status.HTTP_410_GONE, code="gallery_expired", detail="This gallery has expired")
+    gallery = resolve_public_gallery(db, share_token)
     filename = getattr(gallery, attr)
     path = os.path.join(app_config.branding_dir, subdir, gallery.id, filename) if filename else None
     if not path or not os.path.isfile(path):
@@ -689,19 +685,29 @@ def empty_gallery(db: Session, gallery_id: str) -> None:
     realtime_publish_admin("gallery", gallery_id)
 
 
-def get_public_gallery(
-    db: Session, share_token: str, storage: StorageProvider
-) -> tuple[Gallery, GalleryPublicResponse]:
+def resolve_public_gallery(db: Session, share_token: str) -> Gallery:
+    """The live gallery behind a share token — 404 when unknown, 410 when expired. One query.
+
+    Every public endpoint that only needs the gallery row (media proxy, flag/rate/like/vote,
+    comments, …) goes through this, not `get_public_gallery`: that one builds the full public
+    payload (counts, covers, children, breadcrumbs — ~10-15 queries) and would run per thumbnail.
+    The caller still runs the password check (`_require_gallery_access`)."""
     gallery = gallery_repo.get_by_share_token(db, share_token)
     if not gallery:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gallery not found")
-
     if _is_expired(gallery):
         raise CodedHTTPException(
             status_code=status.HTTP_410_GONE,
             code="gallery_expired",
             detail="This gallery has expired",
         )
+    return gallery
+
+
+def get_public_gallery(
+    db: Session, share_token: str, storage: StorageProvider
+) -> tuple[Gallery, GalleryPublicResponse]:
+    gallery = resolve_public_gallery(db, share_token)
 
     # Public view: pending (unapproved) client uploads are invisible and don't count — so a gallery
     # whose only photos are pending reads as empty (container/content gate stays correct).

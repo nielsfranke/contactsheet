@@ -6,6 +6,7 @@
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { markSeenInTree } from "@/lib/gallery-sort";
 import { useParams, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { GalleryPageHeader, SidebarPortal, SubGalleryCard, SubGalleryRow } from "./parts";
@@ -117,9 +118,11 @@ export default function GalleryDetailPage() {
   const galleryLoaded = !!gallery;
   useEffect(() => {
     if (!galleryLoaded) return;
+    // Patch the cached tree instead of refetching it: open + leave would otherwise pull the whole
+    // tree (~0.5 MB at a few hundred galleries) twice per gallery switch.
     const mark = () =>
       api.galleries.markSeen(id).then(
-        () => qc.invalidateQueries({ queryKey: ["galleries"] }),
+        () => qc.setQueryData<GalleryResponse[]>(["galleries"], (tree) => tree && markSeenInTree(tree, id)),
         () => {}, // best effort: a missed stamp only leaves the marker up
       );
     mark();

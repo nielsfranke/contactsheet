@@ -141,7 +141,7 @@ def auth_gallery(
     db: Session = Depends(get_db),
     storage: StorageProvider = Depends(get_storage),
 ):
-    gallery, _ = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
 
     if not gallery.password_hash:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Gallery has no password")
@@ -164,10 +164,10 @@ def get_public_images(
     storage: StorageProvider = Depends(get_storage),
     gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
 ):
-    gallery, public = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
 
-    return image_service.list_public_images(db, gallery, storage, public.watermark_enabled)
+    return image_service.list_public_images(db, gallery, storage, gallery_service.watermark_active(gallery))
 
 
 @router.post("/g/{share_token}/images", response_model=list[UploadResponse], status_code=201)
@@ -181,7 +181,7 @@ def client_upload_images(
     storage: StorageProvider = Depends(get_storage),
     gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
 ):
-    gallery, _ = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
     ip = activity_service.resolve_ip(db, request)
     return image_service.client_upload_images(db, gallery, files, uploader, storage, ip=ip)
@@ -202,7 +202,7 @@ def list_public_collections(
     storage: StorageProvider = Depends(get_storage),
     gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
 ):
-    gallery, _ = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
     _require_collections(gallery)
     return collection_service.list_collections(db, gallery.id, storage, public_gallery=gallery)
@@ -218,7 +218,7 @@ def create_public_collection(
     storage: StorageProvider = Depends(get_storage),
     gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
 ):
-    gallery, _ = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
     _require_collections(gallery)
     created_by = (body.creator or "").strip()[:100] or "Guest"
@@ -238,7 +238,7 @@ def update_public_collection(
     storage: StorageProvider = Depends(get_storage),
     gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
 ):
-    gallery, _ = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
     _require_collections(gallery)
     actor = (body.actor or "").strip()[:100] or "Guest"
@@ -259,7 +259,7 @@ def delete_public_collection(
     storage: StorageProvider = Depends(get_storage),
     gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
 ):
-    gallery, _ = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
     _require_collections(gallery)
     actor = (reviewer or "").strip()[:100] or "Guest"
@@ -277,11 +277,11 @@ def flag_image(
     storage: StorageProvider = Depends(get_storage),
     gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
 ):
-    gallery, public = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
 
     image = image_service.public_set_flag(db, gallery, image_id, body.flag)
-    return image_service.public_image_response(db, gallery, image, storage, public.watermark_enabled)
+    return image_service.public_image_response(db, gallery, image, storage, gallery_service.watermark_active(gallery))
 
 
 @router.post("/g/{share_token}/images/{image_id}/rate", response_model=ImageResponse)
@@ -295,11 +295,11 @@ def rate_image(
     storage: StorageProvider = Depends(get_storage),
     gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
 ):
-    gallery, public = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
 
     image = image_service.public_set_rating(db, gallery, image_id, body.rating)
-    return image_service.public_image_response(db, gallery, image, storage, public.watermark_enabled)
+    return image_service.public_image_response(db, gallery, image, storage, gallery_service.watermark_active(gallery))
 
 
 @router.get("/g/{share_token}/likes", response_model=list[str])
@@ -311,7 +311,7 @@ def get_likes(
     gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
 ):
     """Image ids in this gallery the reviewer has liked (so the heart shows filled for them)."""
-    gallery, _ = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
     return like_repo.liked_image_ids(db, gallery.id, reviewer)
 
@@ -327,11 +327,11 @@ def like_image(
     storage: StorageProvider = Depends(get_storage),
     gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
 ):
-    gallery, public = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
 
     image = image_service.public_toggle_like(db, gallery, image_id, body.reviewer)
-    return image_service.public_image_response(db, gallery, image, storage, public.watermark_enabled)
+    return image_service.public_image_response(db, gallery, image, storage, gallery_service.watermark_active(gallery))
 
 
 @router.get("/g/{share_token}/images/{image_id}/comments", response_model=list[CommentResponse])
@@ -342,7 +342,7 @@ def get_comments(
     storage: StorageProvider = Depends(get_storage),
     gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
 ):
-    gallery, _ = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
 
     # Comments switched off → the stored feedback is not public (writes are gated the same way).
@@ -456,7 +456,7 @@ def get_public_original(
     the per-photo download link and the <video> source, which can't use the unauthenticated static
     mount there. Same gates as the serializer that hands out the URL — originals of still images
     only with downloads on and no watermark; video always plays (it can't be watermarked)."""
-    gallery, public = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token or gallery_id_from_token_value(token))
 
     image = image_repo.get_by_id(db, image_id)
@@ -488,7 +488,7 @@ def _watermarked_variant(
     storage: StorageProvider,
     gallery_id_from_token: GalleryAccess | None,
 ):
-    gallery, _ = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
 
     image = image_repo.get_by_id(db, image_id)
@@ -534,7 +534,7 @@ def get_votes(
     storage: StorageProvider = Depends(get_storage),
     gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
 ):
-    gallery, _ = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
     if not gallery.enable_team_voting:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Team voting not enabled")
@@ -552,7 +552,7 @@ def set_vote(
     storage: StorageProvider = Depends(get_storage),
     gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
 ):
-    gallery, _ = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
     # Same gate as the shared flag/rating writes: reviewing must be active here (Review mode or the
     # client mode switch — `enable_team_voting` alone cascades onto Showcase children) and ratings
@@ -593,7 +593,7 @@ def add_comment(
     storage: StorageProvider = Depends(get_storage),
     gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
 ):
-    gallery, _ = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
 
     if not gallery_service.review_active(gallery):
@@ -632,7 +632,7 @@ def public_delete_comment(
     storage: StorageProvider = Depends(get_storage),
     gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
 ):
-    gallery, _ = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
     # Same gates as creating a comment: every client write goes through review_active, so a gallery
     # switched to Showcase (or with comments turned off) is read-only for comments too.
@@ -660,7 +660,7 @@ def check_public_zip(
     """Pre-flight for the streaming download: the same gates as `/zip/stream` (token, downloads
     on, non-empty selection), no body. The browser can't recover from a non-2xx on a navigation —
     it would show the JSON error instead of the gallery — so the client checks here first."""
-    gallery, _ = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
     if not gallery_service.originals_downloadable(gallery):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Downloads are disabled for this gallery")
@@ -690,7 +690,7 @@ def stream_public_zip(
     """Stream the gallery (+ selected sub-galleries, or a filtered image selection) as a ZIP, built
     on the fly with no temp file and a real Content-Length — no "preparing" step. STORED makes the
     archive size exact and computable up front. See docs/architecture/streaming-zip-downloads.md."""
-    gallery, _ = gallery_service.get_public_gallery(db, share_token, storage)
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
     # A browser navigation can't carry an Authorization header, so the gallery JWT rides in ?token=.
     _require_gallery_access(gallery, gallery_id_from_token_value(token))
     if not gallery_service.originals_downloadable(gallery):

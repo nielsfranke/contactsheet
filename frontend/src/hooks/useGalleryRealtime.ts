@@ -11,7 +11,16 @@ import {
   publicGalleryWsUrl,
   type RealtimeEvent,
 } from "@/lib/realtime";
-import { createCoalescedInvalidator } from "@/lib/realtime-invalidate";
+import {
+  createCoalescedInvalidator,
+  REALTIME_FLUSH_MS,
+  REALTIME_SLOW_FLUSH_MS,
+} from "@/lib/realtime-invalidate";
+import {
+  createRefetchGuard,
+  isRecentOwnImageWrite,
+  type RefetchSnapshot,
+} from "@/lib/realtime-refetch-guard";
 
 type Args =
   | { kind: "public"; shareToken: string; galleryToken: string | null }
@@ -32,9 +41,16 @@ export function useGalleryRealtime(args: Args): void {
         : adminGalleryWsUrl(args.adminGalleryId);
 
     // Coalesced: a bulk upload emits one signal per image — see lib/realtime-invalidate.ts.
-    const { invalidate, dispose } = createCoalescedInvalidator((qk) =>
-      qc.invalidateQueries({ queryKey: qk as unknown[] }),
-    );
+    // Guarded: skip a refetch this browser already did itself since the signal arrived
+    // (lib/realtime-refetch-guard.ts).
+    const guard = createRefetchGuard(qc);
+    const flush = (qk: readonly unknown[], snap: RefetchSnapshot) => {
+      if (!guard.isCovered(qk, snap)) qc.invalidateQueries({ queryKey: qk as unknown[] });
+    };
+    const { invalidate, dispose } = createCoalescedInvalidator(flush, REALTIME_FLUSH_MS, guard.snapshot);
+    // The gallery tree + detail are the expensive admin queries; a bulk upload pokes them once per
+    // processed photo, so they refresh on the slower window (counts may lag a few seconds).
+    const slow = createCoalescedInvalidator(flush, REALTIME_SLOW_FLUSH_MS, guard.snapshot);
 
     const handle = (event: RealtimeEvent) => {
       if (args.kind === "public") {
@@ -46,7 +62,9 @@ export function useGalleryRealtime(args: Args): void {
             invalidate(["public-images", shareToken, galleryToken]);
             break;
           case "flag":
-            invalidate(["public-images", shareToken, galleryToken]);
+            // This browser's own flag/rating already patched the row in place (PhotoGrid /
+            // Lightbox onSuccess) — its echo needn't refetch the whole list.
+            if (!isRecentOwnImageWrite(event.image_id)) invalidate(["public-images", shareToken, galleryToken]);
             // Likes ride the "flag" signal (public_toggle_like) — refresh every reviewer's
             // liked-set (prefix match; the reviewer name isn't known here).
             invalidate(["public-likes", shareToken]);
@@ -73,13 +91,13 @@ export function useGalleryRealtime(args: Args): void {
             invalidate(["gallery-images", id]);
             break;
           case "flag":
-            invalidate(["gallery-images", id]);
+            if (!isRecentOwnImageWrite(event.image_id)) invalidate(["gallery-images", id]);
             break;
           case "image":
             invalidate(["gallery-images", id]);
             // image_count feeds the detail header and the sidebar/overview cards.
-            invalidate(["gallery", id]);
-            invalidate(["galleries"]);
+            slow.invalidate(["gallery", id]);
+            slow.invalidate(["galleries"]);
             break;
           case "vote":
             invalidate(["votes-summary", id]);
@@ -95,6 +113,8 @@ export function useGalleryRealtime(args: Args): void {
     const unsubscribe = connectRealtime(url, handle);
     return () => {
       dispose();
+      slow.dispose();
+      guard.dispose();
       unsubscribe();
     };
     // `key` captures the identity of the connection target; args fields are read fresh on each event.

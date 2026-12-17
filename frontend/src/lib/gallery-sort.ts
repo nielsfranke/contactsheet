@@ -53,6 +53,24 @@ export function hasNewActivity(g: GalleryResponse): boolean {
   return !g.admin_seen_at || new Date(last).getTime() > new Date(g.admin_seen_at).getTime();
 }
 
+/**
+ * The tree with `id` stamped as seen — the local mirror of `POST /api/galleries/{id}/seen`, so the
+ * "New" marker clears without refetching the whole tree. Never earlier than the gallery's newest
+ * client activity, so a browser clock behind the server's can't leave the marker lit.
+ */
+export function markSeenInTree(tree: GalleryResponse[], id: string, now: Date = new Date()): GalleryResponse[] {
+  return tree.map((g) => {
+    if (g.id === id) {
+      const last = g.last_client_activity_at;
+      const seen = last && new Date(last).getTime() > now.getTime() ? last : now.toISOString();
+      return { ...g, admin_seen_at: seen };
+    }
+    if (g.children.length === 0) return g;
+    const children = markSeenInTree(g.children, id, now);
+    return children.some((c, i) => c !== g.children[i]) ? { ...g, children } : g;
+  });
+}
+
 /** Unseen client activity on this gallery or anywhere below it (a folder lights up for its children). */
 export function subtreeHasNewActivity(g: GalleryResponse): boolean {
   return hasNewActivity(g) || g.children.some(subtreeHasNewActivity);

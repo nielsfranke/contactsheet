@@ -194,7 +194,7 @@ def batch_image_counts(
     if not gallery_ids:
         return {}
     stmt = (
-        select(Image.gallery_id, func.count(Image.id))
+        select(Image.gallery_id, func.count())
         .where(Image.gallery_id.in_(gallery_ids), Image.deleted_at.is_(None))
     )
     if only_approved:

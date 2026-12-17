@@ -4,7 +4,7 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base, UTCDateTime
@@ -20,6 +20,14 @@ def _uuid() -> str:
 
 class Image(Base):
     __tablename__ = "images"
+    # Covering index for the per-gallery "live images" aggregations (tree counts + auto covers):
+    # without it SQLite picks ix_images_deleted_at, which matches nearly every row. Migration 0053.
+    __table_args__ = (
+        Index(
+            "ix_images_live",
+            "gallery_id", "deleted_at", "processing_status", "moderation_status", "sort_order",
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     gallery_id: Mapped[str] = mapped_column(

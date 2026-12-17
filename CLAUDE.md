@@ -189,6 +189,7 @@ Migrations live in `backend/alembic/versions/`. Always create a new file — nev
 0050 — client upload large files: galleries.client_upload_large_files
 0051 — overview view switch + folder mosaic: app_settings.overview_layout (grid | compact | list, md+) + overview_mosaic
 0052 — galleries.admin_seen_at ("new client activity" marker)
+0053 — ix_images_live covering index (tree image counts + auto covers)
 ```
 
 ## Feature invariants
@@ -250,6 +251,7 @@ Key non-obvious constraints — full details in `docs/architecture/`.
 
 ### Protected media (public surface)
 - `gallery_service.variants_protected(gallery)` is the **single gate** deciding whether a public gallery's media is served from the unauthenticated static `/uploads` mount or through the access-checked proxy `/api/public/g/{token}/images/{id}/{thumb|small|medium|original}`. True for: downloads off, watermark active, **password-protected**, or **expiring** (a static URL has no auth and a 30-day nginx cache, so it would outlive the gate). Every public serializer goes through `image_service._public_serializer_kwargs` — don't hand-roll `proxy_variants` in a router.
+- Public endpoints that only need the gallery row (media proxy, flag/rate/like/vote, comments) resolve it with `gallery_service.resolve_public_gallery` (1 query, 404/410). `get_public_gallery` builds the full public payload (~10-15 queries) and is only for `GET /api/public/g/{token}` itself — using it in the media proxy ran it per thumbnail.
 - Proxied URLs need the gallery JWT as `?token=` (`withGalleryToken` in the frontend — `<img>`/`<a download>`/`<video>` can't set headers). The `/original` proxy enforces the same rule as the serializer (stills: downloads on + no watermark; video always).
 - **Uploaded header/cover** of a **password-protected or expiring** gallery (`gallery_service.branding_assets_protected`) are served via the access-checked `/api/public/g/{token}/{header,cover}-image` (gallery JWT as `?token=`, 410 once expired), not the static `/branding` mount. Open galleries keep the static URL. Residual, accepted: a static `/uploads`/`/branding` URL handed out *before* a gallery became protected keeps working (unguessable UUID names; an nginx `auth_request` on every media hit was rejected for its cost on NAS hardware).
 - **EXIF/IPTC are gated server-side** (`show_exif` / `show_iptc`) — EXIF carries GPS; the public payload carries `null`, not just a hidden UI.
@@ -291,6 +293,7 @@ Key non-obvious constraints — full details in `docs/architecture/`.
 - Signals carry `{type, gallery_id, image_id?}` only — the client invalidates React Query keys and refetches via REST. No data in the signal.
 - Admin WS auth uses the httponly cookie (same-origin handshake). Public WS passes the gallery JWT in `?token=` (browsers can't set WS auth headers).
 - **Two kinds of rooms.** Per-gallery rooms (`/api/ws/admin/galleries/{id}`, `/api/ws/public/g/{token}`) carry in-gallery signals; the reserved `ADMIN_ROOM` (`WS /api/ws/admin`, opened once by the admin shell via `useAdminRealtime`) carries `gallery` signals for **list** changes — create/rename/move/delete emitted from `gallery_service` via `publish_admin`. A new gallery has no room yet, which is why out-of-band (API-token) creates need this. Invalidation coalescing is shared in `lib/realtime-invalidate.ts`.
+- **Realtime refetches are guarded** (`lib/realtime-refetch-guard.ts`): a signal is skipped when this browser already refetched the key itself since it arrived (own mutation echo), and a flag/rate echo for an image this browser just wrote is ignored — the mutation patches the row via `lib/image-cache.patchImageInLists` instead of refetching the list. The tree + detail ride a slower 3 s window during uploads. Opening/leaving a gallery patches `admin_seen_at` in the cached tree (`markSeenInTree`), never refetches it.
 
 ### Collections
 - `collection_service._authorize` enforces **creator-or-admin** on both update and delete. Public reviewer name must match `created_by`; admin bypasses.
