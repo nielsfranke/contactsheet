@@ -12,6 +12,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.14.3] - 2026-12-17
+
+Performance release. Migration 0053 (adds an index, runs in seconds).
+
+**Operators:** `nginx.conf` changed (gzip). After `git pull`, recreate the nginx container
+(`docker compose up -d --force-recreate nginx`) — a reload keeps reading the old bind-mounted file.
+
+### Changed
+
+- **gzip for API JSON and text** in the bundled nginx. The admin gallery tree and large public
+  image lists shrink about 11× (e.g. 388 KB → 35 KB).
+- **Protected galleries serve thumbnails much cheaper:** the media proxy (and the flag, rating,
+  like, vote and comment endpoints) look the gallery up with one query instead of rebuilding the
+  whole public gallery response per request.
+- **Fewer admin refetches:** opening or leaving a gallery no longer reloads the whole gallery
+  tree; the server's echo of your own change no longer triggers a second reload; during uploads
+  the tree and gallery details refresh at most every 3 seconds.
+- **Flagging and rating** update the one photo in place instead of reloading the whole list.
+- New covering index `ix_images_live` speeds up the gallery tree's image counts and auto covers
+  (≈4× on a 15k-image library).
+
 ## [1.14.2] - 2026-12-01
 
 Dependency update with a security fix. No migration.
