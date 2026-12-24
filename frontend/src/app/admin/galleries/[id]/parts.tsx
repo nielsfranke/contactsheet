@@ -12,6 +12,7 @@ import { useModeLabels } from "@/lib/mode-labels";
 import { useAdminDndActive, GALLERY_DROP_PREFIX } from "@/components/admin/AdminDnd";
 import { GalleryCover } from "../overview-parts";
 import { totalImageCount } from "@/lib/gallery-sort";
+import { localZone } from "@/lib/local-day";
 import type { ColorFlag, GalleryResponse } from "@/lib/types";
 import type { SettingsTab } from "@/components/admin/GallerySettingsModal";
 import { Icons } from "@/lib/ui-icons";
@@ -196,7 +197,9 @@ export function GalleryPageHeader({
               title={t("chipExpiryTitle")}
             >
               <Icons.expires size={12} aria-hidden />
-              {t(expired ? "chipExpired" : "chipExpires", { date: format.dateTime(expires, { dateStyle: "medium" }) })}
+              {t(expired ? "chipExpired" : "chipExpires", {
+                date: format.dateTime(expires, { dateStyle: "medium", timeZone: localZone() }),
+              })}
             </button>
           )}
           {extra}

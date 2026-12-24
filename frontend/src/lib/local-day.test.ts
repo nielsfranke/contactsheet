@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { afterEach, describe, expect, it } from "vitest";
-import { endOfLocalDay, localDay } from "./local-day";
+import { endOfLocalDay, localDay, localZone } from "./local-day";
 
 const zone = process.env.TZ;
 afterEach(() => {
@@ -22,6 +22,8 @@ describe("local day", () => {
     const day = iso.includes("-07-") ? "2026-07-31" : "2026-12-31";
     expect(endOfLocalDay(day)).toBe(iso);
     expect(localDay(iso)).toBe(day);
+    const shown = new Intl.DateTimeFormat("sv", { dateStyle: "short", timeZone: localZone() });
+    expect(shown.format(new Date(iso))).toBe(day);
   });
 
   it("keeps an empty field empty", () => {

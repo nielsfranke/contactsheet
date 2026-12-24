@@ -4,6 +4,11 @@
 // A date field (<input type="date">) holds a day, the API a moment. Both ways go through the
 // browser's time zone: the photographer means their own day, not the one in Greenwich.
 
+/** The browser's time zone, for `useFormatter`: next-intl goes by the server's otherwise. */
+export function localZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
 /** The day a moment falls on here, as a date field wants it ("2026-12-31"). */
 export function localDay(iso: string | null | undefined): string {
   if (!iso) return "";

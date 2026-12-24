@@ -2,17 +2,20 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 """Migration 0054 gives photos that failed one more try: older versions marked every photo as failed
-that was still waiting when the app restarted. Driven through the real `alembic upgrade` (subprocess:
-the migrations package shadows the Alembic library on sys.path — see test_legal_pages)."""
+that was still waiting when the app restarted. And it lets expiry dates last all day. Driven through
+the real `alembic upgrade` (subprocess: the migrations package shadows the Alembic library on sys.path
+— see test_legal_pages)."""
 
 import os
 import subprocess
 import sys
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 import sqlalchemy as sa
 
+from app.models.gallery import Gallery
 from app.tasks.image_processing import MAX_PROCESSING_ATTEMPTS
 
 
@@ -34,7 +37,7 @@ def _row(insp: sa.Inspector, table: str, **given) -> dict[str, object]:
     return values | given
 
 
-def test_0054_requeues_failed_photos_once(tmp_path):
+def test_0054_requeues_failed_photos_once_and_mends_expiry_dates(tmp_path):
     root = Path(__file__).resolve().parents[1]
     alembic_bin = Path(sys.executable).parent / "alembic"
     db_path = tmp_path / "existing.db"
@@ -58,6 +61,10 @@ def test_0054_requeues_failed_photos_once(tmp_path):
             ("done", "done", None), ("failed", "error", None), ("failed-deleted", "error", "2026-01-02 00:00:00"),
         ):
             insert("images", id=image_id, gallery_id="g", processing_status=status, deleted_at=deleted_at)
+        for gallery_id, expires_at in (
+            ("by-old-dialog", "2026-12-31 00:00:00.000000"), ("by-api", "2026-12-31 22:59:59.000000"),
+        ):
+            insert("galleries", id=gallery_id, expires_at=expires_at)
     engine.dispose()
 
     alembic("upgrade", "0054")
@@ -67,7 +74,13 @@ def test_0054_requeues_failed_photos_once(tmp_path):
         trashed = conn.execute(sa.text(
             "SELECT count(*) FROM images i, galleries g WHERE i.files_trashed_at IS NOT NULL OR g.files_trashed_at IS NOT NULL"
         )).scalar_one()
+        expiry = dict(conn.execute(sa.text("SELECT id, expires_at FROM galleries")).all())
+        in_python = conn.execute(sa.select(Gallery.expires_at).where(Gallery.id == "by-old-dialog")).scalar_one()
     engine.dispose()
+    assert expiry == {
+        "g": None, "by-old-dialog": "2026-12-31 21:59:59.000000", "by-api": "2026-12-31 22:59:59.000000",
+    }
+    assert in_python == datetime(2026, 12, 31, 21, 59, 59, tzinfo=timezone.utc)
     assert {r[0]: (r[1], r[2]) for r in rows} == {
         "done": ("done", 0),
         "failed": ("pending", MAX_PROCESSING_ATTEMPTS - 1),
