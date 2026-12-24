@@ -68,11 +68,7 @@ export function sendMark(qc: QueryClient, target: MarkTarget, write: MarkWrite, 
       isRateLimited(err) ? failures < RATE_LIMIT_RETRIES : failures < RETRIES && isTemporaryError(err),
     retryDelay: (failures, err) => (isRateLimited(err) ? RATE_LIMIT_WAIT_MS : 1000 * 2 ** failures),
     onSuccess: (updated) => {
-      for (const queryKey of lists) {
-        patchImageInLists(qc, queryKey, updated);
-        // A list on its way right now may have been read before this write, and would take it back.
-        qc.invalidateQueries({ queryKey, fetchStatus: "fetching" });
-      }
+      for (const queryKey of lists) patchImageInLists(qc, queryKey, updated);
     },
     onError: (err) => {
       onRefused(err);

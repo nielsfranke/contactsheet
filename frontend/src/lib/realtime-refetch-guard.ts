@@ -18,6 +18,10 @@ import type { QueryKey } from "@/lib/realtime-invalidate";
  *    signal — the server publishes after committing, so that fetch sees the change).
  * Only network results count: a `setQueryData` patch (optimistic flip, single-row update) says
  * nothing about the rest of the list, so it never covers a signal.
+ *
+ * Otherwise `refetch` loads the key again, but never at the expense of a load that is still running:
+ * started over for every signal, a list would never arrive on a slow line while others are busy. It
+ * waits for that one (`"later"`) and then loads once for all signals since.
  */
 export interface RefetchSnapshot {
   at: number;
@@ -27,8 +31,12 @@ export interface RefetchSnapshot {
 export interface RefetchGuard {
   snapshot(queryKey: QueryKey): RefetchSnapshot;
   isCovered(queryKey: QueryKey, snap: RefetchSnapshot): boolean;
+  refetch(queryKey: QueryKey, snap: RefetchSnapshot): void | "later";
   dispose(): void;
 }
+
+/** After this long without an answer the line has probably gone silent: don't wait, start over. */
+const LOAD_PATIENCE_MS = 30_000;
 
 export function createRefetchGuard(qc: QueryClient, now: () => number = Date.now): RefetchGuard {
   const cache = qc.getQueryCache();
@@ -38,17 +46,22 @@ export function createRefetchGuard(qc: QueryClient, now: () => number = Date.now
       lastNetworkSuccess.set(event.query.queryHash, now());
     }
   });
+  const isLoading = (queryKey: QueryKey) => qc.isFetching({ queryKey: queryKey as unknown[] }) > 0;
+  const isCovered = (queryKey: QueryKey, snap: RefetchSnapshot) => {
+    if (snap.busy) return false;
+    const queries = cache.findAll({ queryKey: queryKey as unknown[] });
+    if (queries.length === 0) return false;
+    return queries.every(
+      (q) => q.state.fetchStatus === "fetching" || (lastNetworkSuccess.get(q.queryHash) ?? -1) > snap.at,
+    );
+  };
   return {
-    snapshot(queryKey) {
-      return { at: now(), busy: qc.isFetching({ queryKey: queryKey as unknown[] }) > 0 };
-    },
-    isCovered(queryKey, snap) {
-      if (snap.busy) return false;
-      const queries = cache.findAll({ queryKey: queryKey as unknown[] });
-      if (queries.length === 0) return false;
-      return queries.every(
-        (q) => q.state.fetchStatus === "fetching" || (lastNetworkSuccess.get(q.queryHash) ?? -1) >= snap.at,
-      );
+    snapshot: (queryKey) => ({ at: now(), busy: isLoading(queryKey) }),
+    isCovered,
+    refetch(queryKey, snap) {
+      if (isCovered(queryKey, snap)) return;
+      if (isLoading(queryKey) && now() - snap.at < LOAD_PATIENCE_MS) return "later";
+      qc.invalidateQueries({ queryKey: queryKey as unknown[] });
     },
     dispose: unsubscribe,
   };

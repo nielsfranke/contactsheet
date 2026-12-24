@@ -8,14 +8,17 @@ breaks something or is corrected. Repeat entries graduate into hard rules in CLA
 **What happened.** Two fixes for lost flags lost some of their own. One queue kept all marks in order,
 but on a slow line eight quick flags took 20 seconds to save, and those still waiting were gone with
 the closed tab. Then the guard against double clicks took "flag, next photo, flag" for one: of 150
-photos marked at a quick pace, one flag was stored.
+photos marked at a quick pace, one flag was stored. Two smaller ones: the "still saving" message lay on
+the flag buttons of a phone for as long as the line was down, and every own mark restarted the loading
+of the photo list, so that marks by others took 22 seconds to appear.
 
 **Root cause.** Both were tried on a fast local server at the pace of a script that waits for every
 answer. The queue was as wide as the page instead of as wide as the problem (order matters per photo).
 The guard recognised a click by its button, and in the lightbox that is the same one for every photo.
 
 **Prevention.** Try writes at 1 to 2 seconds round trip, quickly one after the other, and close the
-page right after; then compare *every* photo with what was picked. In the lightbox the photo tells two
+page right after; then compare *every* photo with what was picked. Once more with a second person marking
+at the same time, and once on a phone screen with the line down. In the lightbox the photo tells two
 actions apart, never the element.
 
 ## 2026-12-24 — The new trash could lose live photos (caught before release)

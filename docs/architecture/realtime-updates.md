@@ -107,6 +107,10 @@ window and flushes them once — a bulk upload emits one signal per image, and r
 signal hammered the DB pool (`docs/architecture/db-connection-pool-under-bulk-upload.md`). Pure
 (no React), shared by both hooks below, unit-tested in vitest.
 
+What a flush does is up to `createRefetchGuard` (`src/lib/realtime-refetch-guard.ts`): nothing if this
+browser has loaded the key itself since the signal; "later" while a load from before the signal is
+still running (for at most 30 s, after that the line has probably gone silent); otherwise invalidate.
+
 ### Hook — `src/hooks/useAdminRealtime.ts`
 `useAdminRealtime(enabled)` opens `WS /api/ws/admin` **once in the admin shell**
 (`app/admin/layout.tsx`, gated on the shell's auth check so it never races a 4401) and maps

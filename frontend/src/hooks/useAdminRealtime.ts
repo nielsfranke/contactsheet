@@ -7,7 +7,7 @@ import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { adminWsUrl, connectRealtime, type RealtimeEvent } from "@/lib/realtime";
 import { createCoalescedInvalidator, REALTIME_FLUSH_MS } from "@/lib/realtime-invalidate";
-import { createRefetchGuard, type RefetchSnapshot } from "@/lib/realtime-refetch-guard";
+import { createRefetchGuard } from "@/lib/realtime-refetch-guard";
 
 /**
  * Opens the instance-wide admin socket (`WS /api/ws/admin`) and maps its signals to React Query
@@ -27,13 +27,7 @@ export function useAdminRealtime(enabled: boolean): void {
     // Guarded: this browser's own rename/create/move already refetched the tree in the mutation's
     // onSuccess — the server's echo of that change must not fetch it a second time.
     const guard = createRefetchGuard(qc);
-    const { invalidate, dispose } = createCoalescedInvalidator(
-      (qk, snap: RefetchSnapshot) => {
-        if (!guard.isCovered(qk, snap)) qc.invalidateQueries({ queryKey: qk as unknown[] });
-      },
-      REALTIME_FLUSH_MS,
-      guard.snapshot,
-    );
+    const { invalidate, dispose } = createCoalescedInvalidator(guard.refetch, REALTIME_FLUSH_MS, guard.snapshot);
 
     const handle = (event: RealtimeEvent) => {
       switch (event.type) {

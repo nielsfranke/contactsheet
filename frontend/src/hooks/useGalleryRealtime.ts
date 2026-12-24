@@ -16,11 +16,7 @@ import {
   REALTIME_FLUSH_MS,
   REALTIME_SLOW_FLUSH_MS,
 } from "@/lib/realtime-invalidate";
-import {
-  createRefetchGuard,
-  isRecentOwnImageWrite,
-  type RefetchSnapshot,
-} from "@/lib/realtime-refetch-guard";
+import { createRefetchGuard, isRecentOwnImageWrite } from "@/lib/realtime-refetch-guard";
 
 type Args =
   | { kind: "public"; shareToken: string; galleryToken: string | null }
@@ -41,16 +37,13 @@ export function useGalleryRealtime(args: Args): void {
         : adminGalleryWsUrl(args.adminGalleryId);
 
     // Coalesced: a bulk upload emits one signal per image — see lib/realtime-invalidate.ts.
-    // Guarded: skip a refetch this browser already did itself since the signal arrived
-    // (lib/realtime-refetch-guard.ts).
+    // Guarded: skip a refetch this browser already did itself since the signal arrived, and let one
+    // that is still running finish first (lib/realtime-refetch-guard.ts).
     const guard = createRefetchGuard(qc);
-    const flush = (qk: readonly unknown[], snap: RefetchSnapshot) => {
-      if (!guard.isCovered(qk, snap)) qc.invalidateQueries({ queryKey: qk as unknown[] });
-    };
-    const { invalidate, dispose } = createCoalescedInvalidator(flush, REALTIME_FLUSH_MS, guard.snapshot);
+    const { invalidate, dispose } = createCoalescedInvalidator(guard.refetch, REALTIME_FLUSH_MS, guard.snapshot);
     // The gallery tree + detail are the expensive admin queries; a bulk upload pokes them once per
     // processed photo, so they refresh on the slower window (counts may lag a few seconds).
-    const slow = createCoalescedInvalidator(flush, REALTIME_SLOW_FLUSH_MS, guard.snapshot);
+    const slow = createCoalescedInvalidator(guard.refetch, REALTIME_SLOW_FLUSH_MS, guard.snapshot);
 
     const handle = (event: RealtimeEvent) => {
       if (args.kind === "public") {

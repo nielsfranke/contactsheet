@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Niels Franke
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { QueryClient } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { asOwnImageWrite, createRefetchGuard, isRecentOwnImageWrite } from "./realtime-refetch-guard";
-import { patchImageInLists } from "./image-cache";
+import { loadImageList, patchImageInLists } from "./image-cache";
+import { createCoalescedInvalidator } from "./realtime-invalidate";
 import { markSeenInTree } from "./gallery-sort";
 import type { GalleryResponse, ImageResponse } from "./types";
 
@@ -69,6 +70,71 @@ describe("createRefetchGuard", () => {
   });
 });
 
+describe("signals on a slow line", () => {
+  const KEY = ["public-images", "tok"];
+  let answers: ((list: string[]) => void)[];
+  let clean: () => void;
+  let signal: () => void;
+  let shown: () => string[] | undefined;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    const qc = new QueryClient();
+    answers = [];
+    const stop = new QueryObserver<string[]>(qc, {
+      queryKey: KEY,
+      queryFn: () => new Promise((resolve) => answers.push(resolve)),
+    }).subscribe(() => {});
+    const guard = createRefetchGuard(qc);
+    const inv = createCoalescedInvalidator(guard.refetch, 400, guard.snapshot);
+    signal = () => inv.invalidate(KEY);
+    shown = () => qc.getQueryData(KEY);
+    clean = () => {
+      stop();
+      inv.dispose();
+      guard.dispose();
+      qc.clear();
+    };
+    answers[0](["old"]);
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  afterEach(() => {
+    clean();
+    vi.useRealTimers();
+  });
+
+  it("lets a running load finish, then loads once for everything that happened meanwhile", async () => {
+    signal();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(answers).toHaveLength(2); // loading …
+    for (let i = 0; i < 5; i++) {
+      signal(); // … while others go on
+      await vi.advanceTimersByTimeAsync(700);
+    }
+    expect(answers).toHaveLength(2);
+    answers[1](["newer"]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(shown()).toEqual(["newer"]);
+
+    await vi.advanceTimersByTimeAsync(400);
+    expect(answers).toHaveLength(3);
+    answers[2](["newest"]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(shown()).toEqual(["newest"]);
+    expect(answers).toHaveLength(3);
+  });
+
+  it("starts over when the running load has gone silent", async () => {
+    signal();
+    await vi.advanceTimersByTimeAsync(400);
+    signal();
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(answers).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(answers).toHaveLength(3);
+  });
+});
+
 describe("asOwnImageWrite", () => {
   afterEach(() => vi.useRealTimers());
 
@@ -106,6 +172,23 @@ describe("patchImageInLists", () => {
     const list = qc.getQueryData<ImageResponse[]>(["public-images", "tok", null])!;
     expect(list[0]).toMatchObject({ id: "a", color_flag: "green", capture_rank: 3 });
     expect(list[1]).toBe(b);
+  });
+});
+
+describe("loadImageList", () => {
+  const row = (id: string, color_flag: string, capture_rank: number | null = null) =>
+    ({ id, color_flag, capture_rank }) as unknown as ImageResponse;
+
+  it("keeps what was confirmed while the list was on its way, and nothing from before", async () => {
+    const qc = new QueryClient();
+    patchImageInLists(qc, ["public-images"], row("a", "blue"));
+    let arrive!: (list: ImageResponse[]) => void;
+    const list = loadImageList(() => new Promise((resolve) => (arrive = resolve)));
+    patchImageInLists(qc, ["public-images"], row("b", "red"));
+    patchImageInLists(qc, ["public-images"], row("b", "green"));
+    arrive([row("a", "none", 1), row("b", "none", 2)]);
+    expect(await list).toEqual([row("a", "none", 1), row("b", "green", 2)]);
+    expect(await loadImageList(async () => [row("b", "none", 2)])).toEqual([row("b", "none", 2)]);
   });
 });
 

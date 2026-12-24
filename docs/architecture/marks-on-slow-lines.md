@@ -30,13 +30,19 @@ Flags and stars, in the grid and the lightbox, for clients and the photographer:
   silent is given up after 30 seconds. Short outages are tried again by themselves, a rate limit is
   waited out. Only then does the mark go back, with a message.
 - **Closing the page asks first** while anything is unsaved (`useUnsavedGuard`). Phones close pages
-  without asking, so after four seconds a notice asks to keep it open. Any mutation whose key starts
-  with `REVIEW_WRITE` takes part.
+  without asking, so after four seconds a notice asks to keep it open (`UnsavedNotice`). It can stay
+  for minutes, so it lets every tap through and keeps off the buttons; ordinary messages sit above the
+  lightbox's toolbar for the same reason. Any mutation whose key starts with `REVIEW_WRITE` takes part.
 - **Text is never lost** (`useSendDraft`: comments, notes on a drawing). A failed one stays in its
   form. If the viewer has paged on and the form is gone, the message holds the text and offers to
   send it again.
 - **The server's echo** of an own mark doesn't reload the list (`asOwnImageWrite`). It can arrive long
   before the answer to the write itself.
+- **A list on its way takes no mark back** (`loadImageList`). The server may have read it before a mark
+  that is confirmed by the time it arrives, so rows confirmed meanwhile are kept.
+- **Marks of others don't restart a running load** (`createRefetchGuard`). It finishes, and one more
+  follows. With a restart for each of them the list never arrived while others were busy: at a round
+  trip of 1.2 s and a mark every 0.7 s, theirs appeared 22 seconds after the last one, now after 3.
 
 Two quick clicks on a flag set and clear it, which looks like a lost mark. `isDoubleClick` drops the
 second one. The lightbox has the same buttons for every photo, so its store says when the viewer has

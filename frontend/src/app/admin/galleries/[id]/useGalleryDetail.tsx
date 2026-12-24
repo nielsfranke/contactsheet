@@ -12,6 +12,7 @@ import { api } from "@/lib/api";
 import { useAdminDndRegister, useAdminDndActive } from "@/components/admin/AdminDnd";
 import { findChildren, findParent, FLAG_GROUP_ORDER, RATING_GROUP_ORDER } from "./parts";
 import type { ColorFlag, Collection, GalleryResponse, ImageResponse } from "@/lib/types";
+import { loadImageList } from "@/lib/image-cache";
 import { compareCaptureDate, hasCaptureDate, orderAfterDrag } from "@/lib/image-sort";
 import { flattenTree } from "@/lib/gallery-sort";
 import { useImageSelection } from "@/hooks/useImageSelection";
@@ -160,7 +161,7 @@ export function useGalleryDetail(id: string) {
 
   const { data: images = [], refetch: refetchImages } = useQuery({
     queryKey: ["gallery-images", id],
-    queryFn: () => api.galleries.images(id),
+    queryFn: () => loadImageList(() => api.galleries.images(id)),
     enabled: !!id,
     refetchInterval: (query) => {
       const hasPending = query.state.data?.some((img) => img.processing_status === "pending");
@@ -181,7 +182,7 @@ export function useGalleryDetail(id: string) {
     isError: searchError,
   } = useQuery({
     queryKey: ["gallery-search", id, searchTerm],
-    queryFn: () => api.galleries.search(id, searchTerm),
+    queryFn: () => loadImageList(() => api.galleries.search(id, searchTerm)),
     enabled: !!id && searchActive,
     placeholderData: (prev) => prev,
   });
@@ -503,7 +504,7 @@ export function useGalleryDetail(id: string) {
       copyNamesOpen && copyNamesIncludeSubs && copySubsAvailable
         ? descendantIds.map((gid) => ({
             queryKey: ["gallery-images", gid],
-            queryFn: () => api.galleries.images(gid),
+            queryFn: () => loadImageList(() => api.galleries.images(gid)),
             staleTime: 30_000,
           }))
         : [],

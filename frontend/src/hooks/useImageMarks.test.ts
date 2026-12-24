@@ -3,6 +3,7 @@
 
 import { onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadImageList } from "@/lib/image-cache";
 import type { ImageResponse } from "@/lib/types";
 import { sendMark, shownMarks, type MarkWrite } from "./useImageMarks";
 
@@ -118,17 +119,21 @@ describe("sendMark", () => {
     const lists: ((photos: ImageResponse[]) => void)[] = [];
     const list = new QueryObserver<ImageResponse[]>(qc, {
       queryKey: LIST,
-      queryFn: () => new Promise((resolve) => lists.push(resolve)),
-      initialData: [photo("first")],
+      queryFn: () => loadImageList(() => new Promise((resolve) => lists.push(resolve))),
+      initialData: [photo("first"), photo("second")],
     });
-    const stop = list.subscribe(() => {}); // starts loading: the server reads the list now …
+    const seen: string[] = [];
+    // Subscribing starts the load: the server reads the list now …
+    const stop = list.subscribe(({ data }) => seen.push(data!.map((i) => i.color_flag).join()));
     await vi.waitFor(() => expect(lists).toHaveLength(1));
     set(flag("first", "green")); // … and stores the mark after that
-    await vi.waitFor(() => expect(lists).toHaveLength(2)); // loaded once more
-    lists[0]([photo("first")]);
-    lists[1]([photo("first", "green")]);
+    await vi.waitFor(() => expect(flagsInList()).toEqual(["green", "none"]));
+    lists[0]([photo("first"), photo("second", "red")]);
     await vi.waitFor(() => expect(qc.isFetching()).toBe(0));
-    expect(flagsInList()).toEqual(["green"]);
+    expect(flagsInList()).toEqual(["green", "red"]);
+    // Neither loaded once more nor gone for a moment.
+    expect(lists).toHaveLength(1);
+    expect(seen.slice(seen.indexOf("green,none"))).not.toContain("none,red");
     stop();
   });
 });

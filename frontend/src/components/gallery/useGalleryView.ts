@@ -12,6 +12,7 @@ import type { ColorFlag, GalleryPublicResponse, ImageResponse, Vote } from "@/li
 import { originalsDownloadable } from "@/lib/types";
 import { type ToolbarArrange as ArrangeState } from "./GalleryToolbar";
 import { resolveOpenerFont } from "@/lib/gallery-fonts";
+import { loadImageList } from "@/lib/image-cache";
 import { compareCaptureDate, hasCaptureDate } from "@/lib/image-sort";
 import { useErrorText } from "@/hooks/useErrorText";
 import { useGalleryZip } from "@/hooks/useGalleryZip";
@@ -118,7 +119,7 @@ export function useGalleryView(
 
   const { data: loadedImages, isLoading, refetch: refetchImages } = useQuery({
     queryKey: ["public-images", shareToken, galleryToken],
-    queryFn: () => api.public.images(shareToken, galleryToken),
+    queryFn: () => loadImageList(() => api.public.images(shareToken, galleryToken)),
     retry: (failures, err) => failures < 3 && isTemporaryError(err),
   });
   const rawImages = useMemo(() => loadedImages ?? [], [loadedImages]);

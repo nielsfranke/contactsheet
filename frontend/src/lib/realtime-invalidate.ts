@@ -35,26 +35,28 @@ export const REALTIME_SLOW_FLUSH_MS = 3000;
 /**
  * `snapshot` (optional) is taken when a key is *first* queued in a window and handed to `flush`
  * — it lets the flush ask "has this query already been refetched since the signal arrived?"
- * (see lib/realtime-refetch-guard.ts).
+ * (see lib/realtime-refetch-guard.ts). A flush that returns `"later"` is asked again after the next
+ * window, with the same snapshot.
  */
 export function createCoalescedInvalidator<S = undefined>(
-  flush: (queryKey: QueryKey, snapshot: S) => void,
+  flush: (queryKey: QueryKey, snapshot: S) => void | "later",
   flushMs: number = REALTIME_FLUSH_MS,
   snapshot?: (queryKey: QueryKey) => S,
 ): CoalescedInvalidator {
   const pending = new Map<string, { qk: QueryKey; snap: S }>();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const flushAll = () => {
+    timer = undefined;
+    const entries = [...pending];
+    pending.clear();
+    for (const [id, entry] of entries) if (flush(entry.qk, entry.snap) === "later") pending.set(id, entry);
+    if (pending.size > 0) timer ??= setTimeout(flushAll, flushMs);
+  };
   return {
     invalidate(queryKey) {
       const id = JSON.stringify(queryKey);
       if (!pending.has(id)) pending.set(id, { qk: queryKey, snap: snapshot?.(queryKey) as S });
-      if (timer) return;
-      timer = setTimeout(() => {
-        timer = undefined;
-        const entries = [...pending.values()];
-        pending.clear();
-        for (const { qk, snap } of entries) flush(qk, snap);
-      }, flushMs);
+      timer ??= setTimeout(flushAll, flushMs);
     },
     dispose() {
       if (timer) clearTimeout(timer);

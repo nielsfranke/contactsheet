@@ -65,6 +65,7 @@ galleries deleted earlier into the trash; their disk space is freed after 30 day
 - A double click on a flag, star or like set it and cleared it again.
 - Moving, deleting or approving several photos while the connection was down could hit other photos
   than the chosen ones.
+- On a slow line, marks by others appeared late while several people were choosing at the same time.
 - A short outage while opening a gallery read "not available" or "no photos". It now tries again by
   itself and offers a button.
 - Going back to Showcase left the review filter on, with no way to clear it.
