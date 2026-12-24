@@ -167,18 +167,24 @@ def update_fields(db: Session, image: Image, **kwargs) -> Image:
 
 def soft_delete(db: Session, image: Image) -> Image:
     image.deleted_at = _now()
+    # Set when it has been deleted before and was brought back since: the files are public again.
+    image.files_trashed_at = None
     db.commit()
     return image
 
 
-def awaiting_trash(db: Session) -> list[Row]:
-    """(id, gallery_id, stored_filename) of deleted photos whose files are still at their public
-    path, grouped by gallery (see tasks/trash_task.py)."""
-    return list(db.execute(
-        select(Image.id, Image.gallery_id, Image.stored_filename)
-        .where(Image.deleted_at.isnot(None), Image.files_trashed_at.is_(None))
+def deleted_with_files(db: Session, *, recheck: bool = False) -> list[Row]:
+    """(id, gallery_id, stored_filename, files_trashed_at) of deleted photos whose files are still at
+    their public path, grouped by gallery; with ``recheck`` of all deleted photos (see
+    tasks/trash_task.py)."""
+    query = (
+        select(Image.id, Image.gallery_id, Image.stored_filename, Image.files_trashed_at)
+        .where(Image.deleted_at.isnot(None))
         .order_by(Image.gallery_id)
-    ).all())
+    )
+    if not recheck:
+        query = query.where(Image.files_trashed_at.is_(None))
+    return list(db.execute(query).all())
 
 
 def mark_files_trashed(db: Session, image_ids: list[str]) -> None:
@@ -193,14 +199,14 @@ def mark_files_trashed(db: Session, image_ids: list[str]) -> None:
     db.commit()
 
 
-def live_stored_files(db: Session) -> set[tuple[str, str]]:
-    """(gallery_id, stored_filename) of every live photo in a live gallery."""
+def live_stored_files(db: Session) -> dict[str, str]:
+    """stored_filename → gallery_id of every live photo in a live gallery."""
     rows = db.execute(
-        select(Image.gallery_id, Image.stored_filename)
+        select(Image.stored_filename, Image.gallery_id)
         .join(Gallery, Gallery.id == Image.gallery_id)
         .where(Image.deleted_at.is_(None), Gallery.deleted_at.is_(None))
     ).all()
-    return {(gallery_id, stored_filename) for gallery_id, stored_filename in rows}
+    return {stored_filename: gallery_id for stored_filename, gallery_id in rows}
 
 
 def set_sort_orders(db: Session, gallery_id: str, ordered_ids: list[str]) -> None:

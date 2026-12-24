@@ -1,12 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Niels Franke
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
+import contextlib
 import os
 import shutil
-import uuid
+from collections.abc import Callable
 from typing import BinaryIO
 
-from app.storage.base import TEMP_SUFFIX, StorageProvider
+from app.storage import trash
+from app.storage.base import StorageProvider
+from app.storage.files import complete_file, copy_file, move_file
 
 
 class LocalStorage(StorageProvider):
@@ -24,22 +27,11 @@ class LocalStorage(StorageProvider):
     def save(self, relative_path: str, data: bytes | BinaryIO) -> str:
         full = self._full_path(relative_path)
         os.makedirs(os.path.dirname(full), exist_ok=True)
-        # Write-then-rename: a full disk or a crash leaves no half photo behind, and a backup
-        # walking the folder meanwhile never archives one (it skips TEMP_SUFFIX files).
-        tmp = f"{full}.{uuid.uuid4().hex}{TEMP_SUFFIX}"
-        try:
-            with open(tmp, "wb") as f:
-                if isinstance(data, bytes):
-                    f.write(data)
-                else:
-                    shutil.copyfileobj(data, f, 1024 * 1024)
-            os.replace(tmp, full)
-        except BaseException:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-            raise
+        with complete_file(full) as tmp, open(tmp, "wb") as f:
+            if isinstance(data, bytes):
+                f.write(data)
+            else:
+                shutil.copyfileobj(data, f, 1024 * 1024)
         return relative_path
 
     def get_url(self, relative_path: str) -> str:
@@ -56,17 +48,25 @@ class LocalStorage(StorageProvider):
     def exists(self, relative_path: str) -> bool:
         return os.path.isfile(self._full_path(relative_path))
 
-    def move(self, src_path: str, dst_path: str) -> None:
-        src = self._full_path(src_path)
-        dst = self._full_path(dst_path)
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.move(src, dst)
+    def move(self, src_path: str, dst_path: str) -> bool:
+        return self._transfer(move_file, src_path, dst_path)
 
-    def copy(self, src_path: str, dst_path: str) -> None:
+    def copy(self, src_path: str, dst_path: str) -> bool:
+        return self._transfer(copy_file, src_path, dst_path)
+
+    def _transfer(self, transfer: Callable[[str, str], None], src_path: str, dst_path: str) -> bool:
         src = self._full_path(src_path)
         dst = self._full_path(dst_path)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
-        shutil.copy2(src, dst)
+        # First its own place, then the trash. Deleted files go in that direction, so one that has
+        # just left the first is in the second by now.
+        for find in (lambda: src, lambda: trash.locate(src_path)):
+            found = find()
+            if found is not None:
+                with contextlib.suppress(FileNotFoundError):
+                    transfer(found, dst)
+                    return True
+        return False
 
     def read_bytes(self, relative_path: str) -> bytes:
         with open(self._full_path(relative_path), "rb") as f:

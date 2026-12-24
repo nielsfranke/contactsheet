@@ -89,7 +89,7 @@ class _DownloadStream(ZipStream):
 
     def _gen_file_entry(self, *, path=None, **entry):
         if path and not os.path.exists(path):
-            path = trash.locate(path) or path
+            path = trash.locate(os.path.relpath(path, settings.upload_dir)) or path
         return super()._gen_file_entry(path=path, **entry)
 
 

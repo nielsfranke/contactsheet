@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 import json
+import logging
 import os
 import shutil
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -19,10 +21,12 @@ from app.realtime import publish as realtime_publish, publish_admin as realtime_
 from app.repositories import activity_repo, collection_repo, comment_repo, gallery_repo, image_repo, like_repo, vote_repo
 from app.schemas.image import GlobalSearchResult, ImageResponse, ImageUpdate, PhotoPage, UploadResponse
 from app.services import gallery_service, notification_service, watermark_service
-from app.storage import format_detect
+from app.storage import format_detect, trash
 from app.storage.base import IMAGE_SUBDIRS, StorageProvider
 from app.tasks import trash_task
 from app.tasks.image_processing import resize_bytes, submit_image_processing
+
+logger = logging.getLogger(__name__)
 
 # Number of leading bytes sniffed to detect the file format (covers every magic in format_detect).
 _HEADER_BYTES = 32
@@ -391,6 +395,54 @@ def _replace_in_place(
     return updated
 
 
+def _original_missing() -> CodedHTTPException:
+    return CodedHTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        code="original_missing",
+        detail="The file of a photo is missing on the server; the photo stays where it is",
+    )
+
+
+def require_originals(images: list[Image], storage: StorageProvider) -> None:
+    """Refuse to move or copy a set of photos if one has no original (media disk not mounted, file
+    lost), before anything has been changed."""
+    for image in images:
+        path = f"{image.gallery_id}/original/{image.stored_filename}"
+        if not storage.exists(path) and trash.locate(path) is None:
+            raise _original_missing()
+
+
+def _carry_files(
+    transfer: Callable[[str, str], bool], image: Image, target_gallery_id: str, stored_filename: str
+) -> None:
+    """Take a photo's files along into another gallery; `transfer` is the storage's `move` or `copy`.
+
+    Without its original the photo is refused: a row pointing to a place that never got the file is a
+    lost photo. The previews may be missing (still being rendered, a video), and one that can't be
+    carried is rendered again at the next start."""
+    def carry(subdir: str) -> bool:
+        return transfer(
+            f"{image.gallery_id}/{subdir}/{image.stored_filename}",
+            f"{target_gallery_id}/{subdir}/{stored_filename}",
+        )
+
+    if not carry("original"):
+        raise _original_missing()
+    for subdir in IMAGE_SUBDIRS:
+        if subdir != "original":
+            try:
+                carry(subdir)
+            except OSError as exc:
+                logger.warning("Photo %s lost its %s preview on the way: %s", image.id, subdir, exc)
+
+
+def _sweep_if_deleted(db: Session, gallery_id: str) -> None:
+    """Call after files have arrived in a gallery. If it was deleted meanwhile, it may be ticked off
+    already, and what came later would stay public until the next full sweep."""
+    if gallery_repo.get_by_id(db, gallery_id) is None:
+        trash_task.submit_sweep(full=True)
+
+
 def _detach_from_source_gallery(db: Session, source_gallery_id: str, image_ids: list[str]) -> None:
     """Bookkeeping when images leave a gallery: the source's pinned cover (if it was one of them)
     falls back to auto, their membership in the source's collections is dropped, and the source's
@@ -549,13 +601,15 @@ def upload_images(
     # Live filenames, loaded once, so "keep both" can pick the next free `_vN` — and a second same-name
     # file *within this batch* bumps to `_v3` (we add each assigned name back into the set).
     live_names = image_repo.live_filenames(db, gallery_id) if actions else set()
-    return [
+    stored = [
         _store_incoming(
             db, gallery_id, item, live_names, storage,
             uploaded_by=uploaded_by, moderation_status=moderation_status,
         )
         for item in incoming
     ]
+    _sweep_if_deleted(db, gallery_id)
+    return stored
 
 
 def _store_incoming(
@@ -714,17 +768,13 @@ def move_image(db: Session, image_id: str, target_gallery_id: str, storage: Stor
         return image
 
     src_gallery = image.gallery_id
-    sf = image.stored_filename
-    for subdir in IMAGE_SUBDIRS:
-        src = f"{src_gallery}/{subdir}/{sf}"
-        dst = f"{target_gallery_id}/{subdir}/{sf}"
-        if storage.exists(src):
-            storage.move(src, dst)
-
-    _detach_from_source_gallery(db, src_gallery, [image_id])
-    moved = image_repo.update_fields(
-        db, image, gallery_id=target_gallery_id, sort_order=image_repo.append_position(target_gallery_id)
-    )
+    with trash.in_transit([image.stored_filename]):
+        _carry_files(storage.move, image, target_gallery_id, image.stored_filename)
+        _detach_from_source_gallery(db, src_gallery, [image_id])
+        moved = image_repo.update_fields(
+            db, image, gallery_id=target_gallery_id, sort_order=image_repo.append_position(target_gallery_id)
+        )
+    _sweep_if_deleted(db, target_gallery_id)
     # Per-reviewer likes/votes are filtered by gallery_id, so they must follow the image to its new
     # gallery — otherwise the heart reads empty there while a stale like silently lingers.
     like_repo.reassign_gallery(db, image_id, target_gallery_id)
@@ -740,13 +790,9 @@ def copy_image_to_gallery(
     """Duplicate an image (a new row + new files) to the end of another gallery. Intrinsic metadata
     carries over; feedback (flag/likes/uploader/moderation) is reset so the copy starts clean —
     comments, annotations and votes are keyed by image id, so the new row simply has none."""
-    src_gallery = image.gallery_id
     ext = os.path.splitext(image.stored_filename)[1]
     new_filename = f"{uuid.uuid4()}{ext}"
-    for subdir in IMAGE_SUBDIRS:
-        src = f"{src_gallery}/{subdir}/{image.stored_filename}"
-        if storage.exists(src):
-            storage.copy(src, f"{target_gallery_id}/{subdir}/{new_filename}")
+    _carry_files(storage.copy, image, target_gallery_id, new_filename)
 
     # The copy inherits the source's real state (done / no_preview / error). A source still being
     # rendered has no (or partial) renditions to copy, and its worker only writes the *source's*
@@ -799,37 +845,43 @@ def transfer_images(
     ordered = [live[i] for i in image_ids if i in live and not (i in seen or seen.add(i))]
     if not ordered:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No valid images to transfer")
+    require_originals(ordered, storage)
 
-    results: list[Image] = []
     if operation == "copy":
-        for image in ordered:
-            results.append(copy_image_to_gallery(db, image, target_gallery_id, storage))
+        copies = [copy_image_to_gallery(db, image, target_gallery_id, storage) for image in ordered]
+        _sweep_if_deleted(db, target_gallery_id)
         realtime_publish(target_gallery_id, "image")
-        return results
+        return copies
 
     # Move: batch the row updates + like/vote reassignments and publish once per gallery —
     # per-image move_image() would re-count the target, commit three times and publish twice
     # for every image (O(n·m) on large transfers).
     base = image_repo.next_position(db, target_gallery_id)
-    for offset, image in enumerate(ordered):
-        sf = image.stored_filename
-        for subdir in IMAGE_SUBDIRS:
-            src = f"{source_gallery_id}/{subdir}/{sf}"
-            if storage.exists(src):
-                storage.move(src, f"{target_gallery_id}/{subdir}/{sf}")
-        image.gallery_id = target_gallery_id
-        image.sort_order = base + offset
-        results.append(image)
-    _detach_from_source_gallery(db, source_gallery_id, [img.id for img in ordered])
+    moved: list[Image] = []
+    with trash.in_transit([img.stored_filename for img in ordered]):
+        try:
+            for image in ordered:
+                _carry_files(storage.move, image, target_gallery_id, image.stored_filename)
+                image.gallery_id = target_gallery_id
+                image.sort_order = base + len(moved)
+                moved.append(image)
+        finally:
+            # Even if it broke off half-way (disk error): the rows follow the files already moved.
+            _finish_bulk_move(db, moved, source_gallery_id, target_gallery_id)
+    return moved
+
+
+def _finish_bulk_move(db: Session, moved: list[Image], source_gallery_id: str, target_gallery_id: str) -> None:
+    moved_ids = [img.id for img in moved]
+    _detach_from_source_gallery(db, source_gallery_id, moved_ids)
     db.commit()
     # Per-reviewer likes/votes are filtered by gallery_id, so they must follow the images (see
     # move_image).
-    moved_ids = [img.id for img in results]
     like_repo.reassign_gallery_bulk(db, moved_ids, target_gallery_id)
     vote_repo.reassign_gallery_bulk(db, moved_ids, target_gallery_id)
+    _sweep_if_deleted(db, target_gallery_id)
     realtime_publish(source_gallery_id, "image")
     realtime_publish(target_gallery_id, "image")
-    return results
 
 
 def use_image_as_header(

@@ -33,12 +33,14 @@ class StorageProvider(ABC):
         """Return True if the file exists."""
 
     @abstractmethod
-    def move(self, src_path: str, dst_path: str) -> None:
-        """Move a file from src_path to dst_path within the storage root."""
+    def move(self, src_path: str, dst_path: str) -> bool:
+        """Move a file from src_path to dst_path within the storage root. A file that went to the
+        trash because its gallery was deleted is taken from there. Returns False, changing nothing,
+        when there is no such file."""
 
     @abstractmethod
-    def copy(self, src_path: str, dst_path: str) -> None:
-        """Copy a file from src_path to dst_path within the storage root."""
+    def copy(self, src_path: str, dst_path: str) -> bool:
+        """Copy a file from src_path to dst_path within the storage root; else like `move`."""
 
     def read_bytes(self, relative_path: str) -> bytes:
         """Read file contents as bytes."""

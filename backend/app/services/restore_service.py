@@ -301,9 +301,9 @@ def _resume_open_work(blocking: bool) -> None:
     from app.tasks.image_processing import requeue_pending
 
     if blocking:
-        trash_task.sweep()
+        trash_task.sweep(full=True)
     else:
-        trash_task.submit_sweep()
+        trash_task.submit_sweep(full=True)
         requeue_pending()
 
 

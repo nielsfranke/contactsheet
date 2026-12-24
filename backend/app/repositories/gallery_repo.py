@@ -3,7 +3,7 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import func, select
+from sqlalchemy import Row, func, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.orm import Session
 
@@ -98,10 +98,16 @@ def bulk_update(db: Session, gallery_ids: list[str], **kwargs) -> None:
     db.commit()
 
 
-def soft_delete(db: Session, gallery: Gallery) -> Gallery:
-    now = _now()
+def _mark_deleted(gallery: Gallery, now: datetime) -> None:
     gallery.deleted_at = now
     gallery.updated_at = now
+    # Set when it has been deleted before and was brought back since: the files are public again.
+    gallery.files_trashed_at = None
+
+
+def soft_delete(db: Session, gallery: Gallery) -> Gallery:
+    now = _now()
+    _mark_deleted(gallery, now)
     # Cascade to the entire subtree (nesting is unlimited), not just direct children, so no
     # descendant is left live and reachable via its own share token after the parent is deleted.
     frontier = [gallery.id]
@@ -111,18 +117,23 @@ def soft_delete(db: Session, gallery: Gallery) -> Gallery:
         ).scalars().all()
         frontier = []
         for child in children:
-            child.deleted_at = now
-            child.updated_at = now
+            _mark_deleted(child, now)
             frontier.append(child.id)
     db.commit()
     return gallery
 
 
-def ids_awaiting_trash(db: Session) -> list[str]:
-    """Deleted galleries whose files are still at their public path (see tasks/trash_task.py)."""
-    return list(db.execute(
-        select(Gallery.id).where(Gallery.deleted_at.isnot(None), Gallery.files_trashed_at.is_(None))
-    ).scalars().all())
+def deleted_with_files(db: Session, *, recheck: bool = False) -> list[Row]:
+    """(id, files_trashed_at) of deleted galleries whose files are still at their public path; with
+    ``recheck`` of all deleted galleries (see tasks/trash_task.py)."""
+    query = select(Gallery.id, Gallery.files_trashed_at).where(Gallery.deleted_at.isnot(None))
+    if not recheck:
+        query = query.where(Gallery.files_trashed_at.is_(None))
+    return list(db.execute(query).all())
+
+
+def live_ids(db: Session) -> set[str]:
+    return set(db.execute(select(Gallery.id).where(Gallery.deleted_at.is_(None))).scalars())
 
 
 def mark_files_trashed(db: Session, gallery_id: str) -> None:
@@ -304,6 +315,7 @@ def empty(db: Session, gallery: Gallery) -> None:
         ).scalars().all()
         for img in images:
             img.deleted_at = now
+            img.files_trashed_at = None  # see image_repo.soft_delete
 
     # Soft-delete this gallery's own images, then cascade to the entire descendant subtree
     # (nesting is unlimited) so no grandchild gallery is left live after the parent is emptied.
@@ -316,8 +328,7 @@ def empty(db: Session, gallery: Gallery) -> None:
         ).scalars().all()
         frontier = []
         for child in children:
-            child.deleted_at = now
-            child.updated_at = now
+            _mark_deleted(child, now)
             _delete_images(child.id)
             frontier.append(child.id)
     db.commit()

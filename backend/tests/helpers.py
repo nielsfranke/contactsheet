@@ -10,6 +10,7 @@ import uuid
 
 from PIL import Image as PilImage
 
+from app.config import settings
 from app.database import SessionLocal
 from app.models.image import Image
 from app.repositories import image_repo
@@ -154,8 +155,9 @@ def files_below(root: str) -> set[str]:
 
 
 def add_image(gallery_id: str, *, status="done", filename="photo.jpg", sort_order=0,
-              moderation_status="approved", uploaded_by=None, is_video=False) -> str:
-    """Insert an Image row directly (no processing pipeline). Returns its id."""
+              moderation_status="approved", uploaded_by=None, is_video=False, original=b"photo") -> str:
+    """Insert an Image row directly, with an original on disk but no renditions (no processing
+    pipeline). `original=None` leaves the file out. Returns the id."""
     db = SessionLocal()
     try:
         img = image_repo.create(
@@ -172,6 +174,11 @@ def add_image(gallery_id: str, *, status="done", filename="photo.jpg", sort_orde
             moderation_status=moderation_status,
             uploaded_by=uploaded_by,
         )
+        if original is not None:
+            path = os.path.join(settings.upload_dir, gallery_id, "original", img.stored_filename)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(original)
         return img.id
     finally:
         db.close()

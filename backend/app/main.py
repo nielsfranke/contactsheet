@@ -152,9 +152,10 @@ async def _lifespan(app: FastAPI):
     from app.tasks.image_processing import requeue_pending
     requeue_pending()
 
-    # Files of photos and galleries deleted since the last sweep leave the public folders.
+    # Files of deleted photos and galleries leave the public folders, whatever happened while the
+    # app was down.
     from app.tasks import trash_task
-    trash_task.submit_sweep()
+    trash_task.submit_sweep(full=True)
 
     # Regenerate thumb/medium renditions created with older, smaller size settings (non-blocking).
     from app.tasks.preview_upgrade import upgrade_previews_async

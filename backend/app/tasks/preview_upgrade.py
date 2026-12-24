@@ -58,6 +58,7 @@ def _sync_previews() -> None:
     from sqlalchemy import select
 
     from app.database import SessionLocal
+    from app.models.gallery import Gallery
     from app.models.image import Image
     from app.repositories import settings_repo
 
@@ -65,9 +66,14 @@ def _sync_previews() -> None:
     try:
         targets = preview_targets(settings_repo.get(db).high_res_previews)
         rows = db.execute(
-            select(Image.gallery_id, Image.stored_filename, Image.width, Image.height).where(
+            select(Image.gallery_id, Image.stored_filename, Image.width, Image.height)
+            .join(Gallery, Gallery.id == Image.gallery_id)
+            .where(
                 Image.processing_status == "done",
+                # Nothing of a deleted gallery: its files are on their way to the trash, and a new
+                # preview would be back in the public folder.
                 Image.deleted_at.is_(None),
+                Gallery.deleted_at.is_(None),
                 # Videos have status "done" but no renditions — nothing to sync.
                 Image.is_video.is_(False),
             )

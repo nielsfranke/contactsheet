@@ -701,18 +701,44 @@ def test_metadata_restore_brings_back_photos_deleted_since(admin_client, monkeyp
     }
 
 
+def test_a_stuck_trash_does_not_fail_the_restore(admin_client, monkeypatch):
+    """The database has been swapped by then, so an error would only leave everything half done."""
+    from app.storage import trash
+
+    _stamp_revision()
+    g = make_gallery(admin_client, "G")
+    photo = upload(admin_client, g["id"])
+    archive = _download(admin_client, _build_backup(admin_client, "metadata")["id"])
+    admin_client.delete(f"/api/images/{photo}")
+
+    real_recover, failures = trash.recover, [OSError("Input/output error")]
+    monkeypatch.setattr(trash, "recover", lambda *a: _raise(failures.pop()) if failures else real_recover(*a))
+    monkeypatch.setattr(migrations, "upgrade_to_head", lambda: None)
+    r = _restore_via_api(admin_client, archive, name="backup.tar.gz", ctype="application/gzip")
+    assert r.status_code == 200, r.text
+    assert not failures
+    assert len(files_below(os.path.join(cfg.upload_dir, g["id"]))) == 4  # the sweep afterwards made up for it
+
+
+def _raise(exc: Exception):
+    raise exc
+
+
 def test_restore_finishes_what_the_backup_left_open(admin_client, monkeypatch):
-    """A backup taken in the middle of an upload holds photos without previews, one from before
-    the trash existed holds deleted photos whose files are in the public folders."""
+    """A backup taken in the middle of an upload holds photos without previews. One from before the
+    trash existed holds deleted photos whose files are in the public folders, and so does one during
+    which a photo was deleted: its files were copied already, and the row says they're in the trash."""
     from app.tasks import image_processing
 
     _stamp_revision()
     g = make_gallery(admin_client, "G")
-    waiting, dead = upload(admin_client, g["id"], "waiting.png"), upload(admin_client, g["id"], "dead.png")
+    waiting, dead, ticked_off = (upload(admin_client, g["id"], f"{n}.png") for n in range(3))
+    now = datetime.now(timezone.utc)
     db = SessionLocal()
     try:
         db.get(Image, waiting).processing_status = "pending"
-        db.get(Image, dead).deleted_at = datetime.now(timezone.utc)
+        db.get(Image, dead).deleted_at = now
+        db.get(Image, ticked_off).deleted_at = db.get(Image, ticked_off).files_trashed_at = now
         db.commit()
     finally:
         db.close()

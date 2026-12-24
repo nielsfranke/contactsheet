@@ -469,13 +469,14 @@ def derive_gallery(
     if data.parent_id and not gallery_repo.get_by_id(db, data.parent_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Parent gallery not found")
 
-    # Pre-validate at least one image belongs to the source, so we never create an empty gallery
-    # and then fail (the bulk transfer re-checks and orders).
-    live = {img.id for img in image_repo.get_by_gallery(db, source_gallery_id)}
+    # Pre-validate the images (some belong to the source, and their files are there), so we never
+    # create an empty gallery and then fail (the bulk transfer re-checks and orders).
+    live = {img.id: img for img in image_repo.get_by_gallery(db, source_gallery_id)}
     seen: set[str] = set()
     valid = [i for i in data.image_ids if i in live and not (i in seen or seen.add(i))]
     if not valid:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No valid images for the new gallery")
+    image_service.require_originals([live[i] for i in valid], storage)
 
     new = create_gallery(
         db, GalleryCreate(name=data.name, parent_id=data.parent_id, mode=source.mode), storage

@@ -195,7 +195,8 @@ def composited_variant(
 
 
 def purge_cache(gallery_id: str, image_ids: list[str]) -> None:
-    """Drop the cached watermarked copies of these photos in `gallery_id`."""
+    """Drop the cached watermarked copies of these photos in `gallery_id`. Never raises: callers are
+    in the middle of moving or deleting photos, and this is only tidying up."""
     wanted = set(image_ids)
     if not wanted:
         return
@@ -204,6 +205,9 @@ def purge_cache(gallery_id: str, image_ids: list[str]) -> None:
         try:
             names = os.listdir(cache_dir)
         except FileNotFoundError:
+            continue
+        except OSError as exc:
+            logger.warning("Could not clear the watermark cache %s: %s", cache_dir, exc)
             continue
         for name in names:
             if name.split("_", 1)[0] in wanted:
