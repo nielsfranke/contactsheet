@@ -31,6 +31,9 @@ services:
       # extra proxy fronts the stack (e.g. Nginx Proxy Manager → bundled nginx). NOT settable in
       # the web UI.
       TRUSTED_PROXY_HOPS: "${TRUSTED_PROXY_HOPS:-1}"
+      # Days the files of deleted photos and galleries stay in uploads/.trash (not reachable any
+      # more, but still taking up space) before they are erased. 0 erases them right away.
+      TRASH_RETENTION_DAYS: "${TRASH_RETENTION_DAYS:-30}"
       # Semantic search (optional): URL of the ML sidecar. Empty = feature unavailable. Set to
       # http://ml:8001 and start the stack with `--profile ml` to enable Content Search.
       ML_SERVICE_URL: "${ML_SERVICE_URL:-}"
@@ -129,8 +132,9 @@ services:
 
   nginx:
     # Pinned minor (not bare :alpine) so a compose pull can't silently jump a major/minor
-    # with changed config semantics.
-    image: nginx:1.27-alpine
+    # with changed config semantics. Must be a *stable* branch (even minor): it gets security
+    # fixes for a year, a mainline branch (odd minor) only until the next one.
+    image: nginx:1.30-alpine
     ports:
       - "${PORT:-8765}:80"
     volumes:

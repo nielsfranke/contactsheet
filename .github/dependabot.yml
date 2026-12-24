@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Keeps the dependency surfaces visible: the GitHub Actions in the workflows, the backend's pinned
-# Python wheels, the frontend's npm lockfile and the Dockerfile base images.
+# Python wheels, the frontend's npm lockfile, the Dockerfile base images and the nginx image in
+# docker-compose.yml.
 #
 # GitHub is a push mirror of the Forgejo repo, so these PRs can never be merged here: the next
 # mirror sync deletes the dependabot/* branches and GitHub auto-closes the PR within minutes. They
@@ -60,3 +61,7 @@ updates:
     groups:
       base-images:
         patterns: ["*"]
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: monthly
