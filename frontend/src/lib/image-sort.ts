@@ -41,3 +41,17 @@ export function compareCaptureDate(a: ImageResponse, b: ImageResponse, dir: numb
   if (kb === null) return -1;
   return (ka < kb ? -1 : ka > kb ? 1 : 0) * dir;
 }
+
+/**
+ * The gallery's own order (first id = first photo) after one tile was dragged onto another in the
+ * manually sorted grid. `shown` is the grid as displayed: sorted descending it ends with the first
+ * photo, so the result is turned round again. Null if one of the two is gone.
+ */
+export function orderAfterDrag(shown: string[], dragged: string, target: string, ascending: boolean): string[] | null {
+  const from = shown.indexOf(dragged);
+  const to = shown.indexOf(target);
+  if (from === -1 || to === -1) return null;
+  const order = [...shown];
+  order.splice(to, 0, ...order.splice(from, 1));
+  return ascending ? order : order.reverse();
+}

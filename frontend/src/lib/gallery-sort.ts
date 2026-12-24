@@ -104,12 +104,26 @@ export function mosaicCovers(g: GalleryResponse, max = 4): string[] {
   return out;
 }
 
+/** A gallery out of the flattened tree: how deep it sits, and the names of the galleries above it. */
+export interface TreeEntry {
+  g: GalleryResponse;
+  depth: number;
+  parents: string[];
+}
+
 /**
- * Depth-first flatten of a gallery tree into a flat list, each entry tagged with its nesting
- * depth. Shared by the image "Move to gallery…" picker and the overview's tree-wide pinned shelf.
+ * Depth-first flatten of a gallery tree into a flat list. Shared by the image "Move to gallery…"
+ * picker and the overview's tree-wide pinned shelf and search.
  */
-export function flattenTree(tree: GalleryResponse[], depth = 0): { g: GalleryResponse; depth: number }[] {
-  return tree.flatMap((g) => [{ g, depth }, ...flattenTree(g.children, depth + 1)]);
+export function flattenTree(tree: GalleryResponse[], parents: string[] = []): TreeEntry[] {
+  return tree.flatMap((g) => [{ g, depth: parents.length, parents }, ...flattenTree(g.children, [...parents, g.name])]);
+}
+
+/** Galleries whose name contains `term`, on every level: a photographer rarely knows by heart which
+ *  folder a job went into. */
+export function findGalleries(tree: GalleryResponse[], term: string): TreeEntry[] {
+  const q = term.trim().toLowerCase();
+  return flattenTree(tree).filter(({ g }) => g.name.toLowerCase().includes(q));
 }
 
 /**

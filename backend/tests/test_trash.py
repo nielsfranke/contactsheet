@@ -206,3 +206,9 @@ def test_deleted_gallery_with_missing_files_is_settled(admin_client, db):
     admin_client.delete(f"/api/galleries/{g['id']}")
     assert db.get(Gallery, g["id"]).files_trashed_at is not None
     assert _trashed() == set()
+
+
+def test_settings_tell_how_long_deleted_files_stay(admin_client, monkeypatch):
+    assert admin_client.get("/api/admin/settings").json()["trash_retention_days"] == 30
+    monkeypatch.setattr(cfg, "trash_retention_days", 0)
+    assert admin_client.patch("/api/admin/settings", json={"tagline": "x"}).json()["trash_retention_days"] == 0

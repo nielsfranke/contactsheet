@@ -80,6 +80,7 @@ def _to_response(s) -> AppSettingsResponse:
         semantic_search=s.semantic_search,
         activity_ip_logging=s.activity_ip_logging,
         activity_ip_retention_days=s.activity_ip_retention_days,
+        trash_retention_days=settings.trash_retention_days,
     )
 
 

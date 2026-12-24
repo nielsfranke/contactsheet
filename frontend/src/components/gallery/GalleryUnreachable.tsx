@@ -20,7 +20,7 @@ export function GalleryUnreachable({ onRetry }: { onRetry: () => void }) {
           <CloudOff size={48} className="text-zinc-600" />
         </div>
         <h1 className="text-xl font-semibold text-zinc-200">{t("title")}</h1>
-        <p className="text-zinc-500 text-sm max-w-xs">{t("body")}</p>
+        <p className="mx-auto max-w-xs text-sm text-zinc-500">{t("body")}</p>
         <Button onClick={onRetry} variant="secondary">
           {t("retry")}
         </Button>

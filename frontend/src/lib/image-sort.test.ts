@@ -3,7 +3,7 @@
 
 import { describe, it, expect } from "vitest";
 
-import { compareCaptureDate, hasCaptureDate } from "./image-sort";
+import { compareCaptureDate, hasCaptureDate, orderAfterDrag } from "./image-sort";
 import type { ImageResponse } from "./types";
 
 function img(dto: string | null): ImageResponse {
@@ -86,5 +86,24 @@ describe("capture_rank (public gallery with EXIF withheld)", () => {
   it("counts a rank as a capture date", () => {
     expect(hasCaptureDate(ranked(0))).toBe(true);
     expect(hasCaptureDate(ranked(null))).toBe(false);
+  });
+});
+
+describe("orderAfterDrag", () => {
+  const order = ["a", "b", "c", "d"];
+
+  it("moves the dragged photo to the place it was dropped on", () => {
+    expect(orderAfterDrag(order, "a", "c", true)).toEqual(["b", "c", "a", "d"]);
+    expect(orderAfterDrag(order, "d", "a", true)).toEqual(["d", "a", "b", "c"]);
+  });
+
+  it("keeps everything else in place when the grid is shown descending", () => {
+    // On screen: d c b a. Dragging d onto c swaps the two; the gallery's own order still starts with a.
+    expect(orderAfterDrag([...order].reverse(), "d", "c", false)).toEqual(["a", "b", "d", "c"]);
+  });
+
+  it("does nothing when a photo is gone", () => {
+    expect(orderAfterDrag(order, "x", "a", true)).toBeNull();
+    expect(orderAfterDrag(order, "a", "x", true)).toBeNull();
   });
 });

@@ -33,6 +33,7 @@ import { SubgalleryPresetsSection } from "./SubgalleryPresetsSection";
 import { SaveStatus } from "./SaveStatus";
 import { ConfirmDialog } from "@/components/chrome/ConfirmDialog";
 import { useGallerySettingsAutosave } from "@/hooks/useGallerySettingsAutosave";
+import { endOfLocalDay, localDay } from "@/lib/local-day";
 import { Icons } from "@/lib/ui-icons";
 import {
   ImageIcon,
@@ -118,7 +119,7 @@ export function GallerySettingsModal({
 
   // Security
   const [password, setPassword] = useState("");
-  const [expiresAt, setExpiresAt] = useState(gallery.expires_at ? gallery.expires_at.slice(0, 10) : "");
+  const [expiresAt, setExpiresAt] = useState(localDay(gallery.expires_at));
   const [hideParentNav, setHideParentNav] = useState(gallery.hide_parent_nav);
 
   const hasChildren = gallery.children.length > 0;
@@ -140,7 +141,10 @@ export function GallerySettingsModal({
   // Discrete controls update local state (instant UI) and fire `save` with just their delta.
   // Text/date fields commit on blur, only when the value actually changed and is valid.
 
-  const expiryToIso = (d: string) => (d ? new Date(d).toISOString() : null);
+  // The gallery stays open through the chosen day. An untouched field keeps the stored moment, which
+  // may be a time of day set through the API.
+  const expiryToSave = () =>
+    expiresAt === localDay(gallery.expires_at) ? gallery.expires_at : endOfLocalDay(expiresAt);
 
   function commitName() {
     const v = name.trim();
@@ -153,9 +157,8 @@ export function GallerySettingsModal({
     if (v !== (gallery.headline ?? "")) save({ headline: v });
   }
   function commitExpiry() {
-    if (expiresAt !== (gallery.expires_at ? gallery.expires_at.slice(0, 10) : "")) {
-      save({ expires_at: expiryToIso(expiresAt) });
-    }
+    const next = expiryToSave();
+    if (next !== gallery.expires_at) save({ expires_at: next });
   }
 
   function pickMode(next: ModeType) {
@@ -181,17 +184,24 @@ export function GallerySettingsModal({
   // Text / colour / opacity fire per input event (a slider drag is ~30 events) — the local state
   // follows immediately, the PATCH is debounced so the server isn't hit (and its watermark cache
   // invalidated) thirty times, and "last response wins" can't land on a stale value.
-  const wmSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (wmSaveTimer.current) clearTimeout(wmSaveTimer.current); }, []);
+  const wmWaiting = useRef<{ settings: WatermarkSettings; timer: ReturnType<typeof setTimeout> } | null>(null);
+  function saveWatermarkNow() {
+    if (!wmWaiting.current) return;
+    const { settings, timer } = wmWaiting.current;
+    clearTimeout(timer);
+    wmWaiting.current = null;
+    save({ watermark_settings: JSON.stringify(settings) });
+  }
   function patchWatermark(patch: Partial<WatermarkSettings>) {
     const next = { ...wmSettings, ...patch };
     setWmSettings(next);
-    if (wmSaveTimer.current) clearTimeout(wmSaveTimer.current);
-    wmSaveTimer.current = setTimeout(() => {
-      wmSaveTimer.current = null;
-      save({ watermark_settings: JSON.stringify(next) });
-    }, 300);
+    if (wmWaiting.current) clearTimeout(wmWaiting.current.timer);
+    wmWaiting.current = { settings: next, timer: setTimeout(saveWatermarkNow, 300) };
   }
+  // Closing the dialog right after typing unmounts it: save what is still waiting instead of dropping it.
+  const saveOnLeave = useRef(saveWatermarkNow);
+  useEffect(() => { saveOnLeave.current = saveWatermarkNow; });
+  useEffect(() => () => saveOnLeave.current(), []);
 
   // Blur-committed text fields: closing the modal (Escape) unmounts the input without a blur, so
   // flush whatever is pending first — a typed-but-unblurred rename must not be dropped.
@@ -239,7 +249,7 @@ export function GallerySettingsModal({
       client_upload_enabled: clientUpload,
       client_upload_moderation: clientUploadModeration,
       hide_parent_nav: hideParentNav,
-      expires_at: expiryToIso(expiresAt),
+      expires_at: expiryToSave(),
       apply_to_subgalleries: true,
     });
   }
@@ -516,6 +526,7 @@ export function GallerySettingsModal({
                 </Label>
                 <Input
                   type="date"
+                  max="9999-12-31"
                   value={expiresAt}
                   onChange={(e) => setExpiresAt(e.target.value)}
                   onBlur={commitExpiry}

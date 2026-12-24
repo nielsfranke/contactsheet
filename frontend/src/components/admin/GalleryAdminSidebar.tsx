@@ -20,7 +20,7 @@ import { totalImageCount } from "@/lib/gallery-sort";
 import {
   Settings, Eye, Send, UploadCloud, Download, MoreVertical,
   Plus, CheckSquare, Trash2, Activity, Vote,
-  Folder, FolderOpen, Pencil, Eraser, Image as ImageIcon, Frame, X, Copy, FolderPlus, FolderInput,
+  Folder, FolderOpen, Pencil, Eraser, Image as ImageIcon, Frame, X, Copy, FolderPlus, FolderInput, Loader2,
 } from "lucide-react";
 import { Icons } from "@/lib/ui-icons";
 
@@ -43,6 +43,8 @@ interface Props {
   parentGallery?: GalleryResponse | null;
   subGalleries?: GalleryResponse[];
   downloadCount: number;
+  /** A ZIP is being built (started here, without the download dialog). */
+  downloading?: boolean;
   onSettings: () => void;
   onPreview: () => void;
   onShare: () => void;
@@ -63,6 +65,9 @@ interface Props {
   collections?: Collection[];
   selectionMode?: boolean;
   selectedCount?: number;
+  /** How many of the selected photos the current filter hides. Renaming, moving and deleting leave
+   *  those alone. */
+  selectedHiddenCount?: number;
   onToggleSelectionMode?: () => void;
   onSelectAll?: () => void;
   onClearSelection?: () => void;
@@ -84,19 +89,23 @@ interface Props {
 }
 
 export function GalleryAdminSidebar({
-  gallery, parentGallery, subGalleries = [], downloadCount,
+  gallery, parentGallery, subGalleries = [], downloadCount, downloading = false,
   onSettings, onPreview, onShare, onUpload, onDownload, onCopyFilenames,
   onRename, onMoveGallery, onEmpty, onSetHeaderImage, onSetCoverImage,
   onActivity, onVoting, onDelete, onCreateSub, arrange,
-  collections = [], selectionMode = false, selectedCount = 0,
+  collections = [], selectionMode = false, selectedCount = 0, selectedHiddenCount = 0,
   onToggleSelectionMode, onSelectAll, onClearSelection, onSaveSelection, onSaveFilter,
   activeCollectionId = null, onFilterCollection, onDownloadCollection, onDeleteCollection,
   onRenameCollection, onAddSelectionToCollection, onRenameSelection, onMoveSelection, onDeleteSelection,
   onCreateGalleryFromCollection, onCreateGalleryFromFilter, onCreateGalleryFromSelection,
 }: Props) {
   const t = useTranslations("admin.sidebar");
-  const filterActive =
-    arrange.filterName.trim() !== "" || arrange.flagFilters.size > 0 || arrange.commentsOnly;
+  const toolbarFiltered =
+    arrange.filterName.trim() !== "" || arrange.flagFilters.size > 0 || arrange.ratingFilters.size > 0 ||
+    arrange.commentsOnly;
+  // An open collection narrows the photos just the same — only saving it as a new one is pointless.
+  const filterActive = toolbarFiltered || !!activeCollectionId;
+  const noneVisible = selectedCount === selectedHiddenCount;
   const iconBtn = "p-1.5 text-muted-foreground hover:text-foreground hover:bg-accent rounded";
 
   return (
@@ -217,8 +226,8 @@ export function GalleryAdminSidebar({
         <Button className="w-full justify-start" size="sm" onClick={onUpload}>
           <UploadCloud size={15} className="mr-2" /> {t("uploadNewFiles")}
         </Button>
-        <Button className="w-full justify-start" size="sm" variant="outline" onClick={onDownload}>
-          <Download size={15} className="mr-2" />
+        <Button className="w-full justify-start" size="sm" variant="outline" onClick={onDownload} disabled={downloading || (filterActive && downloadCount === 0)}>
+          {downloading ? <Loader2 size={15} className="mr-2 animate-spin" /> : <Download size={15} className="mr-2" />}
           {filterActive ? t("downloadCount", { count: downloadCount }) : t("download")}
         </Button>
         <Button className="w-full justify-start" size="sm" variant="outline" onClick={onCopyFilenames}>
@@ -245,7 +254,11 @@ export function GalleryAdminSidebar({
         {selectionMode && (
           <div className="space-y-1.5 rounded-lg border border-border p-2">
             <div className="flex items-center justify-between">
-              <p className="text-xs text-muted-foreground">{t("selectedCount", { count: selectedCount })}</p>
+              <p className="text-xs text-muted-foreground">
+                {selectedHiddenCount > 0
+                  ? t("selectedHidden", { count: selectedCount, hidden: selectedHiddenCount })
+                  : t("selectedCount", { count: selectedCount })}
+              </p>
               <Button
                 size="sm"
                 variant="outline"
@@ -291,7 +304,7 @@ export function GalleryAdminSidebar({
                 variant="outline"
                 className="w-full text-xs"
                 onClick={onRenameSelection}
-                disabled={!selectedCount}
+                disabled={noneVisible}
               >
                 <Pencil size={14} className="mr-1.5" /> {t("renameSelection")}
               </Button>
@@ -302,7 +315,7 @@ export function GalleryAdminSidebar({
                 variant="outline"
                 className="w-full text-xs"
                 onClick={onMoveSelection}
-                disabled={!selectedCount}
+                disabled={noneVisible}
               >
                 <FolderInput size={14} className="mr-1.5" /> {t("moveToGallery")}
               </Button>
@@ -313,7 +326,7 @@ export function GalleryAdminSidebar({
                 variant="outline"
                 className="w-full text-xs text-destructive hover:text-destructive"
                 onClick={onDeleteSelection}
-                disabled={!selectedCount}
+                disabled={noneVisible}
               >
                 <Trash2 size={14} className="mr-1.5" /> {t("deleteSelection")}
               </Button>
@@ -321,7 +334,7 @@ export function GalleryAdminSidebar({
           </div>
         )}
 
-        {filterActive && (
+        {toolbarFiltered && (
           <div className="space-y-1.5">
             <Button size="sm" variant="outline" className="w-full justify-start text-xs" onClick={onSaveFilter}>
               <Plus size={14} className="mr-1.5" /> {t("saveFilter")}

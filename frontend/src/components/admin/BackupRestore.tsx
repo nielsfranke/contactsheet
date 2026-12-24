@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { Archive, Download, Loader2, Upload } from "lucide-react";
 import { api, getErrorCode } from "@/lib/api";
 import { clearAuthenticated } from "@/lib/auth";
+import { pollJob } from "@/lib/poll-job";
 import type { BackupJob } from "@/lib/types";
 import {
   Dialog,
@@ -58,18 +59,6 @@ function rememberedJob(): string | null {
   }
 }
 
-/** Poll a backup job until it leaves the pending/running state (bounded, ~10 min) — or until the
- *  caller's `alive` flag drops (component unmounted), which resolves to null. */
-async function pollBackup(id: string, alive: { current: boolean }): Promise<BackupJob | null> {
-  for (let attempt = 0; attempt < 400; attempt++) {
-    if (!alive.current) return null;
-    const job = await api.adminSettings.backupGet(id);
-    if (job.status === "ready" || job.status === "error") return job;
-    await new Promise((r) => setTimeout(r, 1500));
-  }
-  throw new Error("Backup timed out");
-}
-
 export function BackupRestore() {
   const t = useTranslations("settings.general.backup");
   const te = useTranslations("errors");
@@ -95,7 +84,7 @@ export function BackupRestore() {
     setBuilding(true);
     setReady(null);
     try {
-      const done = await pollBackup(id, alive);
+      const done = await pollJob(() => api.adminSettings.backupGet(id), alive);
       if (!done) return; // unmounted — the job keeps building server-side, resumed on return
       rememberJob(null);
       if (done.status === "ready") {

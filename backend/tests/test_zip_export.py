@@ -3,6 +3,8 @@
 
 """Admin ZIP export jobs (build runs synchronously under TestClient's background tasks)."""
 
+import pytest
+
 from .helpers import make_gallery, png_bytes
 
 
@@ -35,12 +37,13 @@ def test_zip_job_missing_gallery_404(admin_client):
     assert admin_client.post("/api/galleries/ghost/export/zip", json={"filter_type": "all"}).status_code == 404
 
 
-def test_filtered_zip_rejects_empty_selection(admin_client):
+@pytest.mark.parametrize("image_ids", [["not-a-real-id"], []])
+def test_filtered_zip_rejects_empty_selection(admin_client, image_ids):
+    """Photos of another gallery, or a filter without a match: not "then take the whole gallery"."""
     g = make_gallery(admin_client, "G")
     _upload(admin_client, g["id"])
-    # image_ids that don't belong to the gallery → 400.
     r = admin_client.post(
-        f"/api/galleries/{g['id']}/export/zip", json={"image_ids": ["not-a-real-id"]}
+        f"/api/galleries/{g['id']}/export/zip", json={"image_ids": image_ids}
     )
     assert r.status_code == 400
 

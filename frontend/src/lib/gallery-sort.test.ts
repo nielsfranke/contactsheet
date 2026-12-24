@@ -3,7 +3,7 @@
 
 import { describe, it, expect } from "vitest";
 
-import { sortGalleries, flattenTree, galleryPath, mosaicCovers, totalImageCount, hasNewActivity, subtreeHasNewActivity } from "./gallery-sort";
+import { sortGalleries, findGalleries, flattenTree, galleryPath, mosaicCovers, totalImageCount, hasNewActivity, subtreeHasNewActivity } from "./gallery-sort";
 import type { GalleryResponse } from "./types";
 
 function g(partial: Partial<GalleryResponse> & { id: string }): GalleryResponse {
@@ -62,6 +62,27 @@ describe("flattenTree", () => {
       ["grandchild", 2],
       ["root2", 0],
     ]);
+  });
+});
+
+describe("findGalleries", () => {
+  const tree = [
+    g({ id: "1", name: "Weddings 2026", children: [
+      g({ id: "2", name: "Miller", children: [g({ id: "3", name: "Miller — portraits" })] }),
+    ] }),
+    g({ id: "4", name: "Miller family" }),
+  ];
+
+  it("finds galleries on every level and says where they sit", () => {
+    expect(findGalleries(tree, " MILLER ").map((e) => [e.g.id, e.parents])).toEqual([
+      ["2", ["Weddings 2026"]],
+      ["3", ["Weddings 2026", "Miller"]],
+      ["4", []],
+    ]);
+  });
+
+  it("finds nothing when no name matches", () => {
+    expect(findGalleries(tree, "smith")).toEqual([]);
   });
 });
 

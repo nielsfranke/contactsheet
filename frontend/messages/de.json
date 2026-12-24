@@ -254,11 +254,13 @@
       "signOut": "Abmelden",
       "loggedOut": "Abgemeldet",
       "loggedOutEverywhere": "Auf allen Geräten abgemeldet",
+      "signOutFailed": "Abmelden hat nicht geklappt, du bist noch angemeldet. Bitte erneut versuchen.",
       "signOutBody": "Beende die Sitzung auf diesem Gerät, oder melde dich auf allen Geräten ab, um alle aktiven Sitzungen zu widerrufen (andere Browser, Geräte oder ein geleaktes Login).",
       "signOutThisDevice": "Dieses Gerät",
       "signOutAllDevices": "Alle Geräte",
       "analytics": "Statistiken",
-      "menu": "Menü"
+      "menu": "Menü",
+      "trashNote": "{days, plural, =0 {Die Fotos kann niemand mehr öffnen, die Dateien werden sofort gelöscht.} one {Die Fotos kann niemand mehr öffnen. Die Dateien werden nach # Tag gelöscht, erst dann wird der Speicherplatz frei.} other {Die Fotos kann niemand mehr öffnen. Die Dateien werden nach # Tagen gelöscht, erst dann wird der Speicherplatz frei.}}"
     },
     "dnd": {
       "movedInto": "{name} verschoben",
@@ -379,6 +381,7 @@
       "select": "Auswählen",
       "selecting": "Auswählen…",
       "selectedCount": "{count} ausgewählt",
+      "selectedHidden": "{count} ausgewählt, {hidden} davon ausgeblendet",
       "done": "Fertig",
       "selectAll": "Alle auswählen",
       "clear": "Leeren",
@@ -668,6 +671,7 @@
       "emptyFiltered": "Keine Bilder entsprechen dem aktuellen Filter.",
       "emptyNone": "Noch keine Bilder.",
       "failed": "Fehlgeschlagen",
+      "retry": "Erneut versuchen",
       "clearFlag": "Markierung entfernen",
       "downloadOriginal": "Original herunterladen",
       "download": "Herunterladen",

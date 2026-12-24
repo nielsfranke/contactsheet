@@ -70,7 +70,7 @@ export default function PublicGalleryPage() {
             <ImageOff size={48} className="text-zinc-600" />
           </div>
           <h1 className="text-xl font-semibold text-zinc-200">{t("notFound.title")}</h1>
-          <p className="text-zinc-500 text-sm max-w-xs">{t("notFound.body")}</p>
+          <p className="mx-auto max-w-xs text-sm text-zinc-500">{t("notFound.body")}</p>
         </div>
       </GalleryStatusScreen>
     );

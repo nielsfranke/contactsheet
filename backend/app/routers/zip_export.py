@@ -48,8 +48,9 @@ def create_zip_job(
     # Cleanup expired ZIPs before creating new one
     zip_job_repo.purge_expired(db)
 
-    # Filtered download: a specific selection of this gallery's images (flat archive).
-    if body.image_ids:
+    # Filtered download: a specific selection of this gallery's images (flat archive). An empty one is
+    # a filter without a match, not a request for the whole gallery.
+    if body.image_ids is not None:
         gallery_image_ids = {img.id for img in image_repo.get_by_gallery(db, gallery_id)}
         wanted = [iid for iid in body.image_ids if iid in gallery_image_ids]
         if not wanted:

@@ -226,6 +226,9 @@ class AppSettingsResponse(BaseModel):
     semantic_search: SemanticSearchSettings | None = None
     activity_ip_logging: bool = False
     activity_ip_retention_days: int = 90
+    # Read-only, from the environment (TRASH_RETENTION_DAYS): how long the files of deleted photos
+    # still take up space. The delete dialogs say so.
+    trash_retention_days: int = 30
 
 
 class ResetRequest(BaseModel):

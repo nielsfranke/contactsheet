@@ -254,11 +254,13 @@
       "signOut": "Sign out",
       "loggedOut": "Logged out",
       "loggedOutEverywhere": "Signed out on all devices",
+      "signOutFailed": "Signing out didn't work, you're still signed in. Please try again.",
       "signOutBody": "End your session on this device, or sign out on all devices to revoke every active session (other browsers, devices, or a leaked login).",
       "signOutThisDevice": "This device",
       "signOutAllDevices": "All devices",
       "analytics": "Analytics",
-      "menu": "Menu"
+      "menu": "Menu",
+      "trashNote": "{days, plural, =0 {Nobody can open the photos any more, and the files are erased right away.} one {Nobody can open the photos any more. The files are erased after # day, that's when the disk space is freed.} other {Nobody can open the photos any more. The files are erased after # days, that's when the disk space is freed.}}"
     },
     "dnd": {
       "movedInto": "Moved {name}",
@@ -379,6 +381,7 @@
       "select": "Select",
       "selecting": "Selecting…",
       "selectedCount": "{count} selected",
+      "selectedHidden": "{count} selected, {hidden} of them hidden",
       "done": "Done",
       "selectAll": "Select all",
       "clear": "Clear",
@@ -668,6 +671,7 @@
       "emptyFiltered": "No images match the current filter.",
       "emptyNone": "No images yet.",
       "failed": "Failed",
+      "retry": "Try again",
       "clearFlag": "Clear flag",
       "downloadOriginal": "Download original",
       "download": "Download",

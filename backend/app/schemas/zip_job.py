@@ -16,7 +16,7 @@ class ZipJobCreate(BaseModel):
     # Optional: include these direct sub-galleries (each in its own folder).
     subgallery_ids: list[str] = []
     # Optional: download only this selection of images (flat archive). Takes precedence.
-    image_ids: list[str] = Field(default_factory=list, max_length=10_000)
+    image_ids: list[str] | None = Field(default=None, max_length=10_000)
 
 
 class PublicZipRequest(BaseModel):

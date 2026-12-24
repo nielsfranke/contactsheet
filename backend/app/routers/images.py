@@ -12,6 +12,7 @@ from app.database import get_db
 from app.rate_limit import limiter
 from app.dependencies import get_storage
 from app.errors import CodedHTTPException
+from app.models.image import Image
 from app.repositories import comment_repo, gallery_repo, image_repo
 from app.schemas.gallery import GalleryUpdate
 from app.schemas.image import (
@@ -54,6 +55,18 @@ def _parse_duplicate_actions(raw: str | None) -> dict[str, str] | None:
     return {str(k): str(v) for k, v in parsed.items()}
 
 
+def _to_response(db: Session, image: Image, storage: StorageProvider) -> ImageResponse:
+    """One photo the way the admin list has it, with both counts: the client swaps it into its list
+    as it is, and a count left out would read as "none"."""
+    return image_service._image_to_response(
+        image,
+        storage,
+        include_original_url=True,
+        comment_count=comment_repo.count_for_image(db, image.id),
+        annotation_count=comment_repo.anchored_counts_for_images(db, [image.id]).get(image.id, 0),
+    )
+
+
 @router.post("/galleries/{gallery_id}/images/check-duplicates", response_model=CheckDuplicatesResponse)
 def check_duplicate_filenames(
     gallery_id: str,
@@ -93,8 +106,7 @@ def update_image(
     _admin: str = Depends(get_current_admin),
 ):
     image = image_service.update_image(db, image_id, body)
-    count = comment_repo.count_for_image(db, image_id)
-    return image_service._image_to_response(image, storage, include_original_url=True, comment_count=count)
+    return _to_response(db, image, storage)
 
 
 @router.delete("/images/{image_id}", status_code=204)
@@ -117,8 +129,7 @@ def reprocess_image(
 ):
     """Render the previews of a photo again, e.g. after they failed."""
     image = image_service.reprocess_image(db, image_id)
-    count = comment_repo.count_for_image(db, image_id)
-    return image_service._image_to_response(image, storage, include_original_url=True, comment_count=count)
+    return _to_response(db, image, storage)
 
 
 @router.post("/galleries/{gallery_id}/images/{image_id}/approve", response_model=ImageResponse)
@@ -130,8 +141,7 @@ def approve_image(
     _admin: str = Depends(get_current_admin),
 ):
     image = image_service.approve_image(db, image_id)
-    count = comment_repo.count_for_image(db, image_id)
-    return image_service._image_to_response(image, storage, include_original_url=True, comment_count=count)
+    return _to_response(db, image, storage)
 
 
 class ApproveImagesRequest(BaseModel):
@@ -165,8 +175,7 @@ def move_image(
     _admin: str = Depends(get_current_admin),
 ):
     image = image_service.move_image(db, image_id, body.target_gallery_id, storage)
-    count = comment_repo.count_for_image(db, image_id)
-    return image_service._image_to_response(image, storage, include_original_url=True, comment_count=count)
+    return _to_response(db, image, storage)
 
 
 @router.post("/galleries/{gallery_id}/watermark")

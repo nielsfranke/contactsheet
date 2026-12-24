@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { pollJob } from "@/lib/poll-job";
 import type { ZipJob } from "@/lib/types";
 import { useErrorText } from "./useErrorText";
 
@@ -17,79 +18,17 @@ function triggerBrowserDownload(url: string) {
   a.remove();
 }
 
-interface ZipOps {
-  create: (sel: { subIds: string[]; imageIds: string[] }) => Promise<ZipJob>;
-  getStatus: (jobId: string) => Promise<ZipJob>;
-  downloadUrl: (jobId: string) => string;
-}
-
-/** Create a ZIP job (whole gallery + sub-galleries, or a filtered image selection),
- *  poll until ready, then trigger the browser download. Works for both the public and
- *  admin endpoints via the supplied `ops`. */
-function useZipBuilder(ops: ZipOps) {
-  const [preparing, setPreparing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Stop the poll loop when the owning page unmounts — otherwise a pending (or stuck) job keeps
-  // hitting the status endpoint forever and triggers a download into a page the user already left.
+/** Drops when the owning page unmounts, so nothing keeps running (or downloads) for a page the user
+ *  already left. */
+function useAlive() {
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
-      if (timer.current) clearTimeout(timer.current);
     };
   }, []);
-
-  async function run(create: () => Promise<ZipJob>, onSuccess?: () => void) {
-    setError(null);
-    setPreparing(true);
-    try {
-      const job = await create();
-      if (!alive.current) return;
-      poll(job.id, onSuccess);
-    } catch (e) {
-      if (!alive.current) return;
-      setError((e as Error).message);
-      setPreparing(false);
-    }
-  }
-
-  function poll(jobId: string, onSuccess?: () => void) {
-    const tick = async () => {
-      try {
-        const job = await ops.getStatus(jobId);
-        if (!alive.current) return;
-        if (job.status === "ready") {
-          triggerBrowserDownload(ops.downloadUrl(jobId));
-          setPreparing(false);
-          onSuccess?.();
-        } else if (job.status === "error") {
-          setError(job.error_message ?? "Could not prepare the download.");
-          setPreparing(false);
-        } else {
-          timer.current = setTimeout(tick, 1500);
-        }
-      } catch (e) {
-        if (!alive.current) return;
-        setError((e as Error).message);
-        setPreparing(false);
-      }
-    };
-    timer.current = setTimeout(tick, 1200);
-  }
-
-  /** Download the whole gallery plus the chosen sub-galleries. */
-  function start(subIds: string[], onSuccess?: () => void) {
-    return run(() => ops.create({ subIds, imageIds: [] }), onSuccess);
-  }
-  /** Download a specific (e.g. filtered) selection of images from this gallery. */
-  function startImages(imageIds: string[], onSuccess?: () => void) {
-    return run(() => ops.create({ subIds: [], imageIds }), onSuccess);
-  }
-
-  return { start, startImages, preparing, error, setError };
+  return alive;
 }
 
 /** Public client gallery: ZIP via the streaming endpoint — one GET the browser downloads directly,
@@ -101,13 +40,7 @@ export function useGalleryZip(shareToken: string, galleryToken?: string) {
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const errorText = useErrorText();
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  const alive = useAlive();
 
   async function go(sel: { subs?: string[]; images?: string[] }, onSuccess?: () => void): Promise<string | null> {
     setError(null);
@@ -145,14 +78,42 @@ export function useGalleryZip(shareToken: string, galleryToken?: string) {
   return { start, startImages, preparing, error, setError };
 }
 
-/** Admin gallery: ZIP via the admin-authenticated endpoints. */
+/** Admin gallery: create a ZIP job (whole gallery + sub-galleries, or a filtered selection), wait until
+ *  it is built, then trigger the browser download. Same interface as the public variant. */
 export function useAdminGalleryZip(galleryId: string) {
-  return useZipBuilder({
-    create: ({ subIds, imageIds }) =>
-      imageIds.length
-        ? api.galleries.createFilteredZip(galleryId, imageIds)
-        : api.galleries.createMultiZip(galleryId, subIds),
-    getStatus: (jobId) => api.galleries.getZip(galleryId, jobId),
-    downloadUrl: (jobId) => api.galleries.zipDownloadUrl(galleryId, jobId),
-  });
+  const [preparing, setPreparing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const errorText = useErrorText();
+  const alive = useAlive();
+
+  async function run(create: () => Promise<ZipJob>, onSuccess?: () => void): Promise<string | null> {
+    setError(null);
+    setPreparing(true);
+    let failed: string | null = null;
+    try {
+      const { id } = await create();
+      const job = await pollJob(() => api.galleries.getZip(galleryId, id), alive);
+      if (job?.status === "ready") {
+        triggerBrowserDownload(api.galleries.zipDownloadUrl(galleryId, id));
+        onSuccess?.();
+      } else if (job) {
+        failed = errorText(new Error(job.error_message ?? ""));
+      }
+    } catch (e) {
+      failed = errorText(e);
+    }
+    if (!alive.current) return null;
+    setError(failed);
+    setPreparing(false);
+    return failed;
+  }
+
+  function start(subIds: string[], onSuccess?: () => void) {
+    return run(() => api.galleries.createMultiZip(galleryId, subIds), onSuccess);
+  }
+  function startImages(imageIds: string[], onSuccess?: () => void) {
+    return run(() => api.galleries.createFilteredZip(galleryId, imageIds), onSuccess);
+  }
+
+  return { start, startImages, preparing, error, setError };
 }

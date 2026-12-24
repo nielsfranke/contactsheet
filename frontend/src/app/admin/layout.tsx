@@ -115,28 +115,21 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     enabled: checked,
   });
 
-  async function handleLogout() {
+  async function signOut(everywhere: boolean) {
     setSigningOut(true);
     try {
-      await api.auth.logout();
-    } catch {
-      // ignore — cookie will be gone regardless
+      await (everywhere ? api.auth.logoutAll() : api.auth.logout());
+    } catch (err) {
+      // Only the server can end a session (the cookie is httponly, and "all devices" is its job
+      // anyway), so if it didn't, don't claim it did. On a 401 there was no session left: the API
+      // client is already on its way to the login page.
+      if ((err as { status?: number }).status !== 401) toast.error(tShell("signOutFailed"));
+      setSigningOut(false);
+      return;
     }
     clearAuthenticated();
     router.replace("/login");
-    toast.success(tShell("loggedOut"));
-  }
-
-  async function handleLogoutAll() {
-    setSigningOut(true);
-    try {
-      await api.auth.logoutAll();
-    } catch {
-      // ignore — local cookie is cleared regardless; the token generation bump is best-effort
-    }
-    clearAuthenticated();
-    router.replace("/login");
-    toast.success(tShell("loggedOutEverywhere"));
+    toast.success(tShell(everywhere ? "loggedOutEverywhere" : "loggedOut"));
   }
 
   if (!checked) return null;
@@ -289,10 +282,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             <Button variant="ghost" onClick={() => setSignOutOpen(false)} disabled={signingOut}>
               {tCommon("cancel")}
             </Button>
-            <Button variant="outline" onClick={handleLogoutAll} disabled={signingOut}>
+            <Button variant="outline" onClick={() => signOut(true)} disabled={signingOut}>
               {tShell("signOutAllDevices")}
             </Button>
-            <Button onClick={handleLogout} disabled={signingOut}>
+            <Button onClick={() => signOut(false)} disabled={signingOut}>
               {tShell("signOutThisDevice")}
             </Button>
           </DialogFooter>

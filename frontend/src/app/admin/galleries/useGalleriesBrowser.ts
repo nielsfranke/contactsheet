@@ -9,7 +9,7 @@ import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import type { AppSettings, AppSettingsUpdate, GalleryResponse, GlobalSearchResult, OverviewLayout, OverviewMobileLayout, OverviewSort, SortDir } from "@/lib/types";
-import { sortGalleries, NATURAL_SORT_DIR, flattenTree } from "@/lib/gallery-sort";
+import { findGalleries, sortGalleries, NATURAL_SORT_DIR, flattenTree } from "@/lib/gallery-sort";
 import { useAdminDndActive } from "@/components/admin/AdminDnd";
 import { toast } from "sonner";
 
@@ -138,13 +138,12 @@ export function useGalleriesBrowser() {
   );
 
   // The main list skips galleries already on the pinned shelf (they'd show twice). While filtering
-  // the shelf is hidden, so every match stays in the list.
+  // the shelf is hidden, so every match stays in the list — from all levels, which is why a match
+  // says where it sits.
   const q = filter.trim().toLowerCase();
-  const visible = sortGalleries(
-    q ? galleries.filter((g) => g.name.toLowerCase().includes(q)) : galleries.filter((g) => !g.pinned),
-    sort,
-    dir,
-  );
+  const matches = q ? findGalleries(galleries, q) : [];
+  const visible = sortGalleries(q ? matches.map(({ g }) => g) : galleries.filter((g) => !g.pinned), sort, dir);
+  const paths = new Map(matches.map(({ g, parents }) => [g.id, parents.join(" › ")]));
 
   // "All Photos" is always available. With the ML feature ON, a query runs semantic content search;
   // with it OFF, the same box filters by filename (handled by the browse endpoint). No query = a
@@ -207,6 +206,7 @@ export function useGalleriesBrowser() {
     // listing
     visible,
     pinned,
+    paths,
     q,
     // ui state
     filter,

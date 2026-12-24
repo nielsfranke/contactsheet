@@ -4,7 +4,8 @@
 // Shared types for the admin image grid (orchestrator + layout + tile). Kept in one module so the
 // layout and tile components don't import back through the orchestrator (avoids a cycle).
 
-import type { CornersType, ImageResponse, RatingMode, SizeType } from "@/lib/types";
+import type { ColorFlag, CornersType, ImageResponse, RatingMode, SizeType } from "@/lib/types";
+import type { MarkWrite } from "@/hooks/useImageMarks";
 import type { LightboxIntent } from "@/store/lightbox";
 
 export interface ImageGroup {
@@ -36,6 +37,9 @@ export interface CardProps {
   highRes: boolean;
   /** Instance rating style — flag dots, 1–5 stars, or both. */
   ratingMode: RatingMode;
+  /** What a photo shows, a pick still on its way to the server included (see useImageMarks). */
+  marksOf: (img: ImageResponse) => { flag: ColorFlag; rating: number };
+  onMark: (write: MarkWrite) => void;
   onSetHeaderImage?: (img: ImageResponse) => void;
   onSetCoverImage?: (img: ImageResponse) => void;
   onRenameImage?: (img: ImageResponse) => void;

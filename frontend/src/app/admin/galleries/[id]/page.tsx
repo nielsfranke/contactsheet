@@ -231,6 +231,7 @@ export default function GalleryDetailPage() {
           parentGallery={parentGallery}
           subGalleries={children}
           downloadCount={lightboxList.length}
+          downloading={adminZip.preparing}
           onSettings={() => openSettings("general")}
           onPreview={() => window.open(`/g/${gallery.share_token}`, "_blank")}
           onShare={() => setShareOpen(true)}
@@ -250,6 +251,7 @@ export default function GalleryDetailPage() {
           collections={collections}
           selectionMode={selection.mode}
           selectedCount={selection.count}
+          selectedHiddenCount={selection.count - d.selectedImages.length}
           onToggleSelectionMode={() => selection.setMode(!selection.mode)}
           onSelectAll={selection.selectAll}
           onClearSelection={selection.clear}
@@ -257,7 +259,7 @@ export default function GalleryDetailPage() {
           onSaveFilter={() => { setPendingCollectionIds(visibleIds); setSaveCollectionName(""); setSaveCollectionOpen(true); }}
           activeCollectionId={activeCollection}
           onFilterCollection={setActiveCollection}
-          onDownloadCollection={(c) => adminZip.startImages(c.image_ids)}
+          onDownloadCollection={(c) => d.downloadImages(c.image_ids)}
           onDeleteCollection={(c) => setDeleteCollectionTarget(c)}
           onRenameCollection={(c) => { setRenameCollectionValue(c.name); setRenameCollectionTarget(c); }}
           onAddSelectionToCollection={addSelectionToCollection}

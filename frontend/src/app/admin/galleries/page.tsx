@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CreateGalleryDialog } from "@/components/admin/CreateGalleryDialog";
+import { TrashNote } from "@/components/admin/TrashNote";
 import { InputClearButton } from "@/components/chrome/InputClearButton";
 import { ToolbarBand } from "@/components/gallery/ToolbarBand";
 import { GRID_COLS, GAP, COMPACT_GRID_COLS } from "@/lib/gridLayout";
@@ -53,7 +54,7 @@ function GalleriesBrowser() {
   const tc = useTranslations("common");
   const {
     dimId, openGallery,
-    visible, pinned, q,
+    visible, pinned, paths, q,
     filter, setFilter, createOpen, setCreateOpen,
     sort, dir, pickSort, togglePin, openRename, setDeleteTarget,
     renameTarget, setRenameTarget, renameValue, setRenameValue, submitRename, renameMutation,
@@ -96,6 +97,7 @@ function GalleriesBrowser() {
           <GalleryListRow
             key={g.id}
             g={g}
+            path={paths.get(g.id)}
             tileCorners={tileCorners}
             mosaic={mosaic}
             dimmed={g.id === dimId}
@@ -112,6 +114,7 @@ function GalleriesBrowser() {
           <GalleryTile
             key={g.id}
             g={g}
+            path={paths.get(g.id)}
             tileShape={tileShape}
             tileCorners={tileCorners}
             mosaic={mosaic}
@@ -445,6 +448,7 @@ function GalleriesBrowser() {
           <p className="text-sm text-muted-foreground">
             {t.rich("deleteBody", { name: deleteTarget?.name ?? "", b: (c) => <span className="text-foreground font-medium">{c}</span> })}
           </p>
+          <TrashNote />
           {!!deleteTarget && deleteTarget.children.length > 0 && (
             <p className="text-sm text-destructive">
               {t("deleteSubWarning", { count: deleteTarget.children.length })}

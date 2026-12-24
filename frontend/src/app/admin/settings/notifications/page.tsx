@@ -81,13 +81,16 @@ export default function NotificationsSettingsPage() {
 
   // Local editing buffer for the whole notifications blob; persists secrets typed before a save.
   const [draft, setDraft] = useState<NotificationSettings | null>(null);
-  // Every save sends the whole buffer, so once the server answers (masked secrets, `secrets_set`
-  // hints) its blob supersedes the draft. Keyed on the *reference* (React Query structurally
-  // shares identical data), so a background refetch returning the same data leaves typing alone.
+  // The buffer as it was last sent. Every save sends all of it, so once the server answers (masked
+  // secrets, `secrets_set` hints) its blob supersedes the draft — unless there was more typing in
+  // the meantime: that is newer than the answer and stays until its own save. Keyed on the
+  // *reference* (React Query structurally shares identical data), so a background refetch returning
+  // the same data changes nothing.
+  const [sent, setSent] = useState<NotificationSettings | null>(null);
   const [seenServer, setSeenServer] = useState(settings?.notifications);
   if (settings?.notifications !== seenServer) {
     setSeenServer(settings?.notifications);
-    setDraft(null);
+    if (draft === sent) setDraft(null);
   }
   const [addType, setAddType] = useState<NotificationChannelType>("email");
   const raw = draft ?? settings?.notifications ?? DEFAULTS;
@@ -108,12 +111,15 @@ export default function NotificationsSettingsPage() {
   const apply = (patch: Partial<NotificationSettings>) => {
     const next = { ...value, ...patch };
     setDraft(next);
+    setSent(next);
     save({ notifications: next });
   };
   // Persist the current buffer — used on blur of free-text fields. A blur without an edit is a
   // no-op (no PATCH for tabbing through the form).
   const commit = () => {
-    if (draft !== null) save({ notifications: value });
+    if (draft === null) return;
+    setSent(draft);
+    save({ notifications: value });
   };
 
   const setEvent = (key: NotificationEventKey, on: boolean) =>

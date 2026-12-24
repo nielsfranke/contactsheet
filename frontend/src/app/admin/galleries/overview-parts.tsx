@@ -9,7 +9,7 @@ import { useModeLabels } from "@/lib/mode-labels";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import type { GalleryResponse } from "@/lib/types";
 import { GALLERY_DROP_PREFIX, TOPLEVEL_DROP_PREFIX } from "@/components/admin/AdminDnd";
-import { CornerDownRight, MoreVertical, Pencil, Trash2 } from "lucide-react";
+import { CornerDownRight, Folder, MoreVertical, Pencil, Trash2 } from "lucide-react";
 import { useCoarsePointer } from "@/hooks/useCoarsePointer";
 import { Icons } from "@/lib/ui-icons";
 import { OverlayPill, overlayPillVariants } from "@/components/chrome/OverlayPill";
@@ -102,6 +102,16 @@ export function GalleryCover({ g, mosaic, compact = false }: { g: GalleryRespons
   );
 }
 
+/** Where a search match sits: "Weddings 2026 › Miller". */
+function ParentPath({ path, className }: { path: string; className: string }) {
+  return (
+    <p className={cn("mt-0.5 flex items-center gap-1 text-muted-foreground", className)} title={path}>
+      <Folder size={11} className="shrink-0" aria-hidden />
+      <span className="truncate">{path}</span>
+    </p>
+  );
+}
+
 /**
  * A photo-first gallery card: full-bleed cover with the title + count on a clean line below.
  * Clicking opens the gallery's detail page. Drag-to-reparent is always on (no Organize mode): the
@@ -110,9 +120,11 @@ export function GalleryCover({ g, mosaic, compact = false }: { g: GalleryRespons
  * dialog covers reparenting. A sub-gallery count badge marks containers; it's also a nest drop target.
  */
 export function GalleryTile({
-  g, tileShape, tileCorners, mosaic, compact = false, dimmed, onOpen, onTogglePin, onRename, onDelete,
+  g, path, tileShape, tileCorners, mosaic, compact = false, dimmed, onOpen, onTogglePin, onRename, onDelete,
 }: {
   g: GalleryResponse;
+  /** The galleries it sits in, for a search match from further down. */
+  path?: string;
   tileShape: string;
   /** Folders without a cover show their sub-galleries' covers (`overview_mosaic`). */
   mosaic: boolean;
@@ -245,6 +257,7 @@ export function GalleryTile({
             {g.name}
           </Link>
         </div>
+        {path && <ParentPath path={path} className={compact ? "text-[11px]" : "text-xs"} />}
         {g.headline && !compact && (
           <p className="mt-0.5 text-xs text-muted-foreground truncate">{g.headline}</p>
         )}
@@ -270,9 +283,10 @@ export function GalleryTile({
  * off on touch (as on the tile); the row stays a nest drop target for a mouse-driven narrow window.
  */
 export function GalleryListRow({
-  g, tileCorners, mosaic, dimmed, onOpen, onTogglePin, onRename, onDelete,
+  g, path, tileCorners, mosaic, dimmed, onOpen, onTogglePin, onRename, onDelete,
 }: {
   g: GalleryResponse;
+  path?: string;
   tileCorners: string;
   mosaic: boolean;
   dimmed: boolean;
@@ -329,6 +343,7 @@ export function GalleryListRow({
             <Icons.pin size={12} className="flex-shrink-0 -rotate-45 fill-current text-muted-foreground" aria-label={t("pinnedShelf")} />
           )}
         </div>
+        {path && <ParentPath path={path} className="text-xs" />}
         {g.headline && <p className="mt-0.5 truncate text-xs text-muted-foreground">{g.headline}</p>}
         <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1" title={t("modeTitle", { mode: modeLabels[g.mode] })}>

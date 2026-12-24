@@ -382,3 +382,24 @@ def test_copy_keeps_real_processing_state_and_renders_pending(admin_client, monk
     assert copies["pending.jpg"]["processing_status"] == "pending"
     assert copies["raw.psb"]["processing_status"] == "no_preview"
     assert queued == [copies["pending.jpg"]["id"]]
+
+
+def test_single_photo_answers_carry_both_counts(admin_client):
+    """The client swaps the answer into its list, so a count left out made the badge vanish."""
+    g, other = make_gallery(admin_client, "G"), make_gallery(admin_client, "Other")
+    img = add_image(g["id"])
+    comments = f"/api/galleries/{g['id']}/images/{img}/comments"
+    anchor = {"type": "freehand", "points": [{"x": 0.1, "y": 0.1}, {"x": 0.2, "y": 0.2}]}
+    for body in ({"text": "plain"}, {"text": "here", "anchor": anchor}, {"text": "and here", "anchor": anchor}):
+        r = admin_client.post(comments, json={"author_name": "Niels", **body})
+        assert r.status_code == 201, r.text
+
+    listed = admin_client.get(f"/api/galleries/{g['id']}/images").json()[0]
+    assert (listed["comment_count"], listed["annotation_count"]) == (3, 2)
+    for answer in (
+        admin_client.patch(f"/api/images/{img}", json={"color_flag": "green"}),
+        admin_client.post(f"/api/galleries/{g['id']}/images/{img}/approve"),
+        admin_client.post(f"/api/images/{img}/move", json={"target_gallery_id": other["id"]}),
+    ):
+        assert answer.status_code == 200, answer.text
+        assert (answer.json()["comment_count"], answer.json()["annotation_count"]) == (3, 2)

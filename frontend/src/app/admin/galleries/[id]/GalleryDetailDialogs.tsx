@@ -10,6 +10,7 @@ import { GallerySettingsModal } from "@/components/admin/GallerySettingsModal";
 import { GalleryInsights } from "@/components/admin/analytics/GalleryInsights";
 import { VotingSummary } from "@/components/admin/VotingSummary";
 import { ShareDialog } from "@/components/admin/ShareDialog";
+import { TrashNote } from "@/components/admin/TrashNote";
 import { CreateSubGalleryDialog } from "@/components/admin/CreateSubGalleryDialog";
 import { CreateGalleryFromImagesDialog } from "@/components/admin/CreateGalleryFromImagesDialog";
 import { MoveGalleryDialog } from "@/components/admin/MoveGalleryDialog";
@@ -134,7 +135,6 @@ export function GalleryDetailDialogs({
     moveGalleryOpen,
     setMoveGalleryOpen,
     moveGalleryMutation,
-    selection,
     deriveState,
     setDeriveState,
   } = d;
@@ -303,6 +303,7 @@ export function GalleryDetailDialogs({
           <p className="text-sm text-muted-foreground">
             {t.rich("deleteGalleryBody", { name: gallery.name, b: (c) => <span className="text-foreground font-medium">{c}</span> })}
           </p>
+          <TrashNote />
           <div className="flex gap-2 justify-end pt-2">
             <Button variant="outline" size="sm" onClick={() => setDeleteConfirm(false)}>{tc("cancel")}</Button>
             <Button size="sm" variant="destructive" onClick={() => deleteMutation.mutate()} disabled={deleteMutation.isPending}>
@@ -344,6 +345,7 @@ export function GalleryDetailDialogs({
           <p className="text-sm text-muted-foreground">
             {t("emptyBody")}
           </p>
+          <TrashNote />
           <div className="flex gap-2 justify-end pt-2">
             <Button variant="outline" size="sm" onClick={() => setEmptyConfirm(false)}>{tc("cancel")}</Button>
             <Button size="sm" variant="destructive" onClick={() => emptyMutation.mutate()} disabled={emptyMutation.isPending}>
@@ -360,8 +362,9 @@ export function GalleryDetailDialogs({
             <DialogTitle>{t("deleteSelectionTitle")}</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">
-            {t("deleteSelectionBody", { count: selection.count })}
+            {t("deleteSelectionBody", { count: selectedImages.length })}
           </p>
+          <TrashNote />
           <div className="flex gap-2 justify-end pt-2">
             <Button variant="outline" size="sm" onClick={() => setDeleteSelectionConfirm(false)}>{tc("cancel")}</Button>
             <Button size="sm" variant="destructive" onClick={() => deleteSelectionMutation.mutate()} disabled={deleteSelectionMutation.isPending}>
@@ -483,7 +486,7 @@ export function GalleryDetailDialogs({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {moveImageTarget ? t("moveTitle") : t("moveSelectionTitle", { count: selection.count })}
+              {moveImageTarget ? t("moveTitle") : t("moveSelectionTitle", { count: selectedImages.length })}
             </DialogTitle>
           </DialogHeader>
           <div className="relative">

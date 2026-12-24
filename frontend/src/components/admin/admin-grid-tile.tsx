@@ -4,14 +4,15 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
 import { useTranslations } from "next-intl";
+import { toast } from "sonner";
+import { useErrorText } from "@/hooks/useErrorText";
 import { api } from "@/lib/api";
 import type { ColorFlag, ImageResponse, Rating } from "@/lib/types";
 import { showsFlags, showsStars } from "@/lib/types";
 import { previewSrcSet } from "@/lib/gridLayout";
 import { cn } from "@/lib/utils";
-import { AlertCircle, Loader2, Trash2, Ban, MoreVertical, Frame, Image as ImageIcon, FolderInput, UploadCloud, Check, Clock, Layers } from "lucide-react";
+import { AlertCircle, Loader2, Trash2, Ban, MoreVertical, Frame, Image as ImageIcon, FolderInput, UploadCloud, Check, Clock, Layers, RotateCw } from "lucide-react";
 import { Icons } from "@/lib/ui-icons";
 import { OverlayPill, overlayPillVariants } from "@/components/chrome/OverlayPill";
 import { MediaBadge } from "@/components/chrome/MediaBadge";
@@ -41,7 +42,7 @@ const FLAG_BG: Record<ColorFlag, string> = {
 };
 
 export function AdminTile({
-  img, galleryId, onDelete, deleting, onOpen, rounded, highRes, ratingMode, aspectSquare, fixedHeight, sizes, dragProps,
+  img, galleryId, onDelete, deleting, onOpen, rounded, highRes, ratingMode, marksOf, onMark, aspectSquare, fixedHeight, sizes, dragProps,
   onSetHeaderImage, onSetCoverImage, onRenameImage, onMoveImage, onRemoveFromCollection,
   selectionMode, isSelected, onToggleSelect, onRangeSelect,
 }: { img: ImageResponse; aspectSquare: boolean; fixedHeight?: number; sizes?: string; dragProps?: Record<string, unknown> } & CardProps) {
@@ -50,49 +51,25 @@ export function AdminTile({
   // client grid, and toolbar; the admin sees the same meaning the client set.
   const tflag = useTranslations("gallery.lightbox.flagLabels");
   const qc = useQueryClient();
+  const errorText = useErrorText();
   const starsUI = showsStars(ratingMode);
   const flagUI = showsFlags(ratingMode);
-  const [localFlag, setLocalFlag] = useState<ColorFlag>(img.color_flag);
-  // Adopt the stored flag when it changes from outside this tile (e.g. set in the lightbox) —
-  // render-time sync, keyed on the value. An in-flight optimistic change is safe: img.color_flag
-  // only moves once the refetch lands, by which point it equals localFlag.
-  const [syncedFlag, setSyncedFlag] = useState<ColorFlag>(img.color_flag);
-  if (img.color_flag !== syncedFlag) {
-    setSyncedFlag(img.color_flag);
-    setLocalFlag(img.color_flag);
-  }
+  const { flag: shownFlag, rating: shownRating } = marksOf(img);
+  const setFlag = (flag: ColorFlag) => onMark({ imageId: img.id, mark: { color_flag: flag } });
   const draggable = !!dragProps;
   const selected = !!isSelected?.(img.id);
-
-  const flagMutation = useMutation({
-    mutationFn: (flag: ColorFlag) => api.images.update(img.id, { color_flag: flag }),
-    onMutate: (flag) => setLocalFlag(flag),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["gallery-images", galleryId] }),
-    onError: () => setLocalFlag(img.color_flag),
-  });
-
-  function setFlag(flag: ColorFlag) {
-    flagMutation.mutate(localFlag === flag ? "none" : flag);
-  }
-
-  // Star rating mirrors the flag state (optimistic local + render-time external sync).
-  const [localRating, setLocalRating] = useState<number>(img.rating);
-  const [syncedRating, setSyncedRating] = useState<number>(img.rating);
-  if (img.rating !== syncedRating) {
-    setSyncedRating(img.rating);
-    setLocalRating(img.rating);
-  }
-  const ratingMutation = useMutation({
-    mutationFn: (rating: number) => api.images.update(img.id, { rating: rating as Rating }),
-    onMutate: (rating) => setLocalRating(rating),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["gallery-images", galleryId] }),
-    onError: () => setLocalRating(img.rating),
-  });
 
   const pending = img.moderation_status === "pending";
   const approveMutation = useMutation({
     mutationFn: () => api.images.approve(galleryId, img.id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["gallery-images", galleryId] }),
+    onError: (err) => toast.error(errorText(err)),
+  });
+  // Back in the queue; the list asks again by itself while a photo is being processed.
+  const retryMutation = useMutation({
+    mutationFn: () => api.images.reprocess(img.id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["gallery-images", galleryId] }),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   const media = (
@@ -217,14 +194,14 @@ export function AdminTile({
 
         {/* Persistent rating badge: flag dot and/or star row in one line ("both" mode puts the dot
             left of the stars) — white ring + soft dark shadow so it reads on both bright and dark photos */}
-        {((flagUI && localFlag !== "none") || (starsUI && localRating > 0)) && (
+        {((flagUI && shownFlag !== "none") || (starsUI && shownRating > 0)) && (
           <div className="absolute top-2 right-2 flex items-center gap-1.5 pointer-events-none group-hover:opacity-0 transition-opacity">
-            {flagUI && localFlag !== "none" && (
-              <div className={cn("w-3.5 h-3.5 rounded-full ring-2 ring-white shadow-[0_0_3px_rgba(0,0,0,0.6)]", FLAG_BG[localFlag])} />
+            {flagUI && shownFlag !== "none" && (
+              <div className={cn("w-3.5 h-3.5 rounded-full ring-2 ring-white shadow-[0_0_3px_rgba(0,0,0,0.6)]", FLAG_BG[shownFlag])} />
             )}
-            {starsUI && localRating > 0 && (
+            {starsUI && shownRating > 0 && (
               <StarRating
-                value={localRating}
+                value={shownRating}
                 size={13}
                 starClassName="text-amber-400 drop-shadow-[0_0_2px_rgba(0,0,0,0.7)]"
                 emptyClassName="text-white/40 drop-shadow-[0_0_2px_rgba(0,0,0,0.7)]"
@@ -260,6 +237,25 @@ export function AdminTile({
             <UploadCloud size={10} className="shrink-0" />
             <span className="truncate">{img.uploaded_by}</span>
           </OverlayPill>
+        )}
+
+        {/* A photo whose previews could not be made: the file is safe, so offer another go. */}
+        {img.processing_status === "error" && !selectionMode && (
+          <div className="absolute inset-x-0 top-1/2 mt-5 flex justify-center px-2 pointer-events-none">
+            <OverlayPill
+              as="button"
+              variant="control"
+              size="sm"
+              shape="pill"
+              disabled={retryMutation.isPending}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => { e.stopPropagation(); retryMutation.mutate(); }}
+              className="max-w-full pointer-events-auto"
+            >
+              <RotateCw size={12} className={cn("shrink-0", retryMutation.isPending && "animate-spin")} />
+              <span className="truncate">{t("retry")}</span>
+            </OverlayPill>
+          </div>
         )}
 
         {/* Failed / stuck tiles get no full overlay (nothing to rate or open) — but they must stay
@@ -322,8 +318,8 @@ export function AdminTile({
               {starsUI && (
                 <div className="pointer-events-auto" onClick={(e) => e.stopPropagation()}>
                   <StarRating
-                    value={localRating}
-                    onChange={(v) => ratingMutation.mutate(v)}
+                    value={shownRating}
+                    onChange={(v) => onMark({ imageId: img.id, mark: { rating: v as Rating } })}
                     size={18}
                     starClassName="text-amber-400 drop-shadow-[0_0_2px_rgba(0,0,0,0.7)]"
                     emptyClassName="text-white/50 drop-shadow-[0_0_2px_rgba(0,0,0,0.7)]"
@@ -335,9 +331,9 @@ export function AdminTile({
                   the right edge — clicking a flag won't shift the dot you just set. */}
               {flagUI && (
                 <div className="flex items-center gap-1 pointer-events-auto">
-                  {localFlag !== "none" && (
+                  {shownFlag !== "none" && (
                     <button
-                      onClick={(e) => { e.stopPropagation(); flagMutation.mutate("none"); }}
+                      onClick={(e) => { e.stopPropagation(); setFlag("none"); }}
                       title={t("clearFlag")}
                       className="w-5 h-5 rounded-full bg-black/55 text-white flex items-center justify-center hover:bg-black/75"
                     >
@@ -347,13 +343,12 @@ export function AdminTile({
                   {FLAG_COLORS.map((f) => (
                     <button
                       key={f.value}
-                      onClick={(e) => { e.stopPropagation(); setFlag(f.value); }}
-                      disabled={flagMutation.isPending}
+                      onClick={(e) => { e.stopPropagation(); setFlag(shownFlag === f.value ? "none" : f.value); }}
                       title={tflag(f.value)}
                       aria-label={tflag(f.value)}
-                      aria-pressed={localFlag === f.value}
+                      aria-pressed={shownFlag === f.value}
                       className={`w-5 h-5 rounded-full transition-all outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-1 focus-visible:ring-offset-black/40 ${f.bg} ${
-                        localFlag === f.value ? "opacity-100 ring-2 ring-white/70 scale-110" : "opacity-60 hover:opacity-100"
+                        shownFlag === f.value ? "opacity-100 ring-2 ring-white/70 scale-110" : "opacity-60 hover:opacity-100"
                       }`}
                     />
                   ))}

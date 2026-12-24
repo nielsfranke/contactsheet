@@ -12,7 +12,7 @@ import { api } from "@/lib/api";
 import { useAdminDndRegister, useAdminDndActive } from "@/components/admin/AdminDnd";
 import { findChildren, findParent, FLAG_GROUP_ORDER, RATING_GROUP_ORDER } from "./parts";
 import type { ColorFlag, Collection, GalleryResponse, ImageResponse } from "@/lib/types";
-import { compareCaptureDate, hasCaptureDate } from "@/lib/image-sort";
+import { compareCaptureDate, hasCaptureDate, orderAfterDrag } from "@/lib/image-sort";
 import { flattenTree } from "@/lib/gallery-sort";
 import { useImageSelection } from "@/hooks/useImageSelection";
 import { useImageUpload } from "@/hooks/useImageUpload";
@@ -427,8 +427,11 @@ export function useGalleryDetail(id: string) {
 
   const visibleIds = useMemo(() => filteredSorted.map((img) => img.id), [filteredSorted]);
   const selection = useImageSelection(visibleIds);
-  // Selected images in display order — batch rename numbers them as the admin sees them. Bulk
-  // actions act on *these* (what the admin can see), never on ids a narrower filter hid.
+  // Selected images in display order — batch rename numbers them as the admin sees them. Renaming,
+  // moving (dialog and drag) and deleting act on *these* (what the admin can see), never on ids a
+  // narrower filter hid. Collecting them (save as / add to a collection, gallery from selection)
+  // takes the whole selection: it is put together across several filters, and adding to a collection
+  // even needs that collection open, which hides the photos to be added.
   const selectedImages = useMemo(
     () => filteredSorted.filter((img) => selection.selected.has(img.id)),
     [filteredSorted, selection.selected],
@@ -586,9 +589,16 @@ export function useGalleryDetail(id: string) {
     if (idx >= 0) openLightbox(lightboxList, idx, intent);
   }
 
+  /** Without the download dialog, which shows its own errors. */
+  async function downloadImages(imageIds: string[]) {
+    const failed = await adminZip.startImages(imageIds);
+    if (!failed) return;
+    adminZip.setError(null);
+    toast.error(failed);
+  }
   function handleDownload() {
     // Active filter → download exactly the visible photos. Otherwise open the sub-gallery picker.
-    if (filterActive) adminZip.startImages(lightboxList.map((i) => i.id));
+    if (filterActive) downloadImages(lightboxList.map((i) => i.id));
     else setDownloadOpen(true);
   }
 
@@ -639,10 +649,10 @@ export function useGalleryDetail(id: string) {
     const targetId = e.over.data.current?.galleryId as string | undefined;
     if (targetId) {
       if (targetId !== id) {
-        // Dragging one of the selected photos moves the whole selection; dragging any other photo
-        // (or when not selecting) moves just that one.
+        // Dragging one of the selected photos moves all of them (the visible ones, see
+        // selectedImages); dragging any other photo (or when not selecting) moves just that one.
         const dragSelection = selection.mode && selection.selected.has(activeId);
-        const imgIds = dragSelection ? [...selection.selected] : [activeId];
+        const imgIds = dragSelection ? selectedImages.map((img) => img.id) : [activeId];
         dndMoveImages.mutate({ imgIds, targetId });
         if (dragSelection) { selection.clear(); selection.setMode(false); }
       }
@@ -651,12 +661,8 @@ export function useGalleryDetail(id: string) {
     const overId = String(e.over.id);
     // Reorder (manual sort, ungrouped, whole gallery visible) when dropped on another tile.
     if (arrange.sortKey === "manual" && !groups && !filterActive && !searchActive && activeId !== overId) {
-      const oldIndex = filteredSorted.findIndex((img) => img.id === activeId);
-      const newIndex = filteredSorted.findIndex((img) => img.id === overId);
-      if (oldIndex === -1 || newIndex === -1) return;
-      const reordered = [...filteredSorted];
-      reordered.splice(newIndex, 0, reordered.splice(oldIndex, 1)[0]);
-      const newIds = reordered.map((img) => img.id);
+      const newIds = orderAfterDrag(visibleIds, activeId, overId, arrange.sortAsc);
+      if (!newIds) return;
       const previous = qc.getQueryData<ImageResponse[]>(["gallery-images", id]);
       qc.setQueryData<ImageResponse[]>(["gallery-images", id], (prev) => {
         if (!prev) return prev;
@@ -682,8 +688,8 @@ export function useGalleryDetail(id: string) {
     overlayRef.current = (activeId: string) => {
       const img = images.find((i) => i.id === activeId);
       if (!img?.thumb_url) return null;
-      // Dragging a selected photo carries the whole selection — show how many travel along.
-      const count = selection.mode && selection.selected.has(activeId) ? selection.count : 1;
+      // Dragging a selected photo carries the others along — show how many.
+      const count = selection.mode && selection.selected.has(activeId) ? selectedImages.length : 1;
       return (
         <div className="relative w-40">
           {count > 1 && (
@@ -835,6 +841,7 @@ export function useGalleryDetail(id: string) {
     downloadExport,
     openPreview,
     handleDownload,
+    downloadImages,
     // mutations
     createCollectionMutation,
     deleteCollectionMutation,

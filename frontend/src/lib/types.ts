@@ -425,6 +425,8 @@ export interface AppSettings {
   semantic_search: SemanticSearchSettings | null;
   activity_ip_logging: boolean;
   activity_ip_retention_days: number;
+  /** Read-only (server environment): days the files of deleted photos still take up space. */
+  trash_retention_days: number;
 }
 
 // Semantic content search config (global). Off by default; the ML sidecar only runs when enabled.
