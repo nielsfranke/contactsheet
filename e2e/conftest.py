@@ -109,8 +109,9 @@ def frontend_url(backend_url):
     env = {**os.environ, "NEXT_PUBLIC_API_BASE": backend_url, "PORT": str(port)}
 
     subprocess.run(["npm", "run", "build"], cwd=FRONTEND, env=env, check=True)
+    # Not through `npm run start`: that is a wrapper, and stopping it leaves the server itself running.
     proc = subprocess.Popen(
-        ["npm", "run", "start", "--", "--hostname", "127.0.0.1", "--port", str(port)],
+        [str(FRONTEND / "node_modules/.bin/next"), "start", "--hostname", "127.0.0.1", "--port", str(port)],
         cwd=FRONTEND,
         env=env,
     )
