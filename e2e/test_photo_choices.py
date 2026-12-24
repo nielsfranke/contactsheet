@@ -7,6 +7,7 @@
   is open when the connection comes back;
 * on a slow line the marks of several photos travel side by side, count for the filter at once, and
   keep the page from being closed unasked until they are stored;
+* the notice about that, which can stay for minutes, doesn't lie on the buttons for the next mark;
 * a double click on a flag sets it, once, and "flag, next photo, flag" sets both, however fast;
 * a comment the server didn't take is not lost because the client has paged on;
 * "Download 2 files" with a collection open downloads those two, through the real chain of check,
@@ -121,6 +122,28 @@ def test_marks_on_a_slow_line_count_at_once_and_guard_the_page(page, admin, fron
     with page.expect_event("close"):
         page.close(run_before_unload=True)
     assert asked == ["beforeunload"]
+
+
+def test_the_still_saving_notice_covers_no_button(page, admin, frontend_url):
+    gallery, _ = _review_gallery(admin, "Still saving")
+    page.set_viewport_size({"width": 390, "height": 800})
+    page.goto(f"{frontend_url}/g/{gallery['share_token']}")
+    held_back = []
+    page.route("**/flag", lambda route: held_back.append(route))
+    page.locator("img[alt='shot-0.png']").first.click()
+    page.get_by_role("dialog", name="shot-0.png").get_by_role("button", name="Select", exact=True).click()
+    notice = page.get_by_role("status").get_by_text("Still saving")
+    notice.wait_for()
+    page.keyboard.press("ArrowRight")
+    viewer = page.get_by_role("dialog", name="shot-1.png")
+    for name in ("Unflagged", "Reject", "Maybe", "Select", "Favourite", "Comments", "Close"):
+        button = viewer.get_by_role("button", name=name, exact=True)
+        if button.count():
+            button.click(trial=True, timeout=5000)  # fails if something else would get the click
+
+    for route in held_back:
+        route.continue_()
+    notice.wait_for(state="hidden")
 
 
 def test_a_double_click_sets_the_flag_once_and_paging_on_starts_over(page, admin, frontend_url):

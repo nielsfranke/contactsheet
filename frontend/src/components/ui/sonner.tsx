@@ -15,6 +15,9 @@ const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner
       theme={theme}
+      // The open lightbox says how much it needs for its buttons at the bottom (--toast-bottom).
+      offset={{ bottom: "max(24px, var(--toast-bottom, 0px))" }}
+      mobileOffset={{ bottom: "max(16px, var(--toast-bottom, 0px))" }}
       className="toaster group"
       icons={{
         success: (

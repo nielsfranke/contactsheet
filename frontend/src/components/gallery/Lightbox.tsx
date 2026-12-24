@@ -550,6 +550,23 @@ export function Lightbox({
     return () => ro.disconnect();
   }, [immersive]);
 
+  // Toasts would lie on the flag buttons or the comment field: they go above everything below the
+  // photo (components/ui/sonner.tsx). Whatever changes down there resizes the photo area.
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const { style } = document.documentElement;
+    const update = () =>
+      style.setProperty("--toast-bottom", `${window.innerHeight - el.getBoundingClientRect().bottom + 8}px`);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      style.removeProperty("--toast-bottom");
+    };
+  }, []);
+
   // Track browser fullscreen so the toggle reflects the real state (incl. Esc-to-exit).
   useEffect(() => {
     function onFsChange() {
