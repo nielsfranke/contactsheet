@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-24
+
 The result of a full review of code and operation. Migration 0054.
 
 **Operators:** please update. `docker-compose.yml` and `nginx.conf` changed, so `git pull` first,
@@ -1692,7 +1694,10 @@ contract are considered stable as of this release.
   caps (stricter for public uploads).
 - Docker Compose deployment (backend + frontend + nginx); SQLite + local filesystem.
 
-[Unreleased]: https://github.com/nielsfranke/contactsheet/compare/v1.14.1...HEAD
+[Unreleased]: https://github.com/nielsfranke/contactsheet/compare/v1.15.0...HEAD
+[1.15.0]: https://github.com/nielsfranke/contactsheet/compare/v1.14.3...v1.15.0
+[1.14.3]: https://github.com/nielsfranke/contactsheet/compare/v1.14.2...v1.14.3
+[1.14.2]: https://github.com/nielsfranke/contactsheet/compare/v1.14.1...v1.14.2
 [1.14.1]: https://github.com/nielsfranke/contactsheet/compare/v1.14.0...v1.14.1
 [1.14.0]: https://github.com/nielsfranke/contactsheet/compare/v1.13.1...v1.14.0
 [1.13.1]: https://github.com/nielsfranke/contactsheet/compare/v1.13.0...v1.13.1
