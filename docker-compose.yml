@@ -134,7 +134,7 @@ services:
     # Pinned minor (not bare :alpine) so a compose pull can't silently jump a major/minor
     # with changed config semantics. Must be a *stable* branch (even minor): it gets security
     # fixes for a year, a mainline branch (odd minor) only until the next one.
-    image: nginx:1.30-alpine
+    image: nginx:1.31-alpine
     ports:
       - "${PORT:-8765}:80"
     volumes:
