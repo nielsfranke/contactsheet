@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Niels Franke
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
-import { createRefetchGuard } from "./realtime-refetch-guard";
+import { asOwnImageWrite, createRefetchGuard, isRecentOwnImageWrite } from "./realtime-refetch-guard";
 import { patchImageInLists } from "./image-cache";
 import { markSeenInTree } from "./gallery-sort";
 import type { GalleryResponse, ImageResponse } from "./types";
@@ -66,6 +66,33 @@ describe("createRefetchGuard", () => {
     const guard = createRefetchGuard(qc);
     expect(guard.isCovered(["galleries"], guard.snapshot(["galleries"]))).toBe(false);
     guard.dispose();
+  });
+});
+
+describe("asOwnImageWrite", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("knows the echo of an own write, however long the answer takes", async () => {
+    vi.useFakeTimers();
+    let finish!: () => void;
+    const write = asOwnImageWrite("a", () => new Promise<void>((resolve) => (finish = resolve)));
+    vi.advanceTimersByTime(20_000);
+    expect(isRecentOwnImageWrite("a")).toBe(true);
+    expect(isRecentOwnImageWrite("b")).toBe(false);
+
+    finish();
+    await write;
+    vi.advanceTimersByTime(2_000);
+    expect(isRecentOwnImageWrite("a")).toBe(true); // the echo may be slower than the answer
+    vi.advanceTimersByTime(2_000);
+    expect(isRecentOwnImageWrite("a")).toBe(false);
+  });
+
+  it("stops waiting for the echo of a write that failed", async () => {
+    vi.useFakeTimers();
+    await expect(asOwnImageWrite("c", () => Promise.reject(new Error("no")))).rejects.toThrow("no");
+    vi.advanceTimersByTime(4_000);
+    expect(isRecentOwnImageWrite("c")).toBe(false);
   });
 });
 

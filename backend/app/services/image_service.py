@@ -999,8 +999,7 @@ def reorder_images(db: Session, gallery_id: str, image_ids: list[str]) -> None:
 def public_set_flag(
     db: Session, gallery: Gallery, image_id: str, flag: str, reviewer_name: str = "client"
 ) -> Image:
-    if not gallery_service.review_active(gallery):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Gallery is not in collaboration mode")
+    gallery_service.require_review_active(gallery)
     if not gallery.color_flags_enabled:
         raise CodedHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -1025,8 +1024,7 @@ def public_set_rating(
 ) -> Image:
     """Set the shared 1–5 star rating (0 clears) — the stars-mode parallel to public_set_flag.
     Rides the same activity/notification/realtime channel so the grid invalidates identically."""
-    if not gallery_service.review_active(gallery):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Gallery is not in collaboration mode")
+    gallery_service.require_review_active(gallery)
     # color_flags_enabled is the generic per-gallery "ratings enabled" gate in every rating mode.
     if not gallery.color_flags_enabled:
         raise CodedHTTPException(
@@ -1050,8 +1048,7 @@ def public_set_rating(
 def public_toggle_like(db: Session, gallery: Gallery, image_id: str, reviewer_name: str) -> Image:
     """Toggle this reviewer's like (one like per person). Notifies / logs only when liking,
     not on un-like, to avoid noise."""
-    if not gallery_service.review_active(gallery):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Gallery is not in collaboration mode")
+    gallery_service.require_review_active(gallery)
     if not gallery.likes_enabled:
         raise CodedHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

@@ -14,6 +14,8 @@ import { Icons } from "@/lib/ui-icons";
 import { useTranslations } from "next-intl";
 import { useReviewerStore } from "@/store/reviewer";
 import { useErrorText } from "@/hooks/useErrorText";
+import { useSendDraft } from "@/hooks/useSendDraft";
+import { REVIEW_WRITE } from "@/hooks/useUnsavedGuard";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/chrome/ConfirmDialog";
 import type { LightboxTones } from "@/lib/lightbox-theme";
@@ -47,6 +49,7 @@ export function CommentPanel({
   const t = useTranslations("gallery.comments");
   const tc = useTranslations("common");
   const errorText = useErrorText();
+  const sendDraft = useSendDraft(); // for add and edit: it reports the failure, too
   const qc = useQueryClient();
   const reviewerName = useReviewerStore((s) => s.name);
   const [authorName, setAuthorName] = useState("");
@@ -68,6 +71,7 @@ export function CommentPanel({
   });
 
   const addMutation = useMutation({
+    mutationKey: [REVIEW_WRITE, "comment"],
     // Send what was in the fields when "Post" was pressed, not what is typed while it is on its way.
     mutationFn: (draft: { author_name: string; text: string }) =>
       adminGalleryId
@@ -79,8 +83,6 @@ export function CommentPanel({
       else qc.invalidateQueries({ queryKey: ["public-images", shareToken] });
       setText((current) => (current === draft.text ? "" : current));
     },
-    // A failed post/delete/edit otherwise just stops the spinner with zero feedback.
-    onError: (err) => toast.error(errorText(err)),
   });
 
   const deleteMutation = useMutation({
@@ -98,6 +100,7 @@ export function CommentPanel({
 
   // Editing is admin-only (the photographer's tool); no public edit endpoint exists.
   const editMutation = useMutation({
+    mutationKey: [REVIEW_WRITE, "comment"],
     mutationFn: (vars: { id: string; text: string }) =>
       api.galleries.updateImageComment(adminGalleryId!, imageId, vars.id, { text: vars.text }),
     onSuccess: () => {
@@ -105,7 +108,6 @@ export function CommentPanel({
       qc.invalidateQueries({ queryKey: ["gallery-images", adminGalleryId] });
       setEditingId(null);
     },
-    onError: (err) => toast.error(errorText(err)),
   });
 
   // Admin may delete any; a public viewer only their own (author matches their reviewer name).
@@ -123,8 +125,9 @@ export function CommentPanel({
   }
 
   function saveEdit() {
-    if (!editingId || !editText.trim() || editMutation.isPending) return;
-    editMutation.mutate({ id: editingId, text: editText.trim() });
+    const text = editText.trim();
+    if (!editingId || !text || editMutation.isPending) return;
+    void sendDraft(text, () => editMutation.mutateAsync({ id: editingId, text }));
   }
 
   function confirmDelete() {
@@ -135,7 +138,7 @@ export function CommentPanel({
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!authorName.trim() || !text.trim()) return;
-    addMutation.mutate({ author_name: authorName, text });
+    void sendDraft(text, () => addMutation.mutateAsync({ author_name: authorName, text }));
   }
 
   return (

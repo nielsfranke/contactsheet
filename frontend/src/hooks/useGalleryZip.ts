@@ -13,6 +13,9 @@ function triggerBrowserDownload(url: string) {
   const a = document.createElement("a");
   a.href = url;
   a.rel = "noopener";
+  // A download, not a way out of the page: otherwise the browser asks "leave this page?" while marks
+  // are still being saved (useUnsavedGuard). The file name comes from the server.
+  a.download = "";
   document.body.appendChild(a);
   a.click();
   a.remove();

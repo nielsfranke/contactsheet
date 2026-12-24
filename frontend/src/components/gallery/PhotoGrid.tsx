@@ -12,6 +12,7 @@ import { GAP_PX, JUSTIFIED_ROW_HEIGHT, cornerRounding, gridSizes, imageAspect, p
 import { JustifiedGrid } from "@/components/JustifiedGrid";
 import { WindowedFixedGrid } from "@/components/WindowedFixedGrid";
 import { Loader2, AlertCircle, Check } from "lucide-react";
+import { isDoubleClick } from "@/lib/double-click";
 import { Icons } from "@/lib/ui-icons";
 import { OverlayPill } from "@/components/chrome/OverlayPill";
 import { MediaBadge } from "@/components/chrome/MediaBadge";
@@ -413,7 +414,10 @@ const PhotoTile = memo(function PhotoTile({
                     {FLAG_COLORS.map((f) => (
                       <button
                         key={f.value}
-                        onClick={(e) => { e.stopPropagation(); onFlag(img.id, effectiveFlag === f.value ? "none" : f.value); }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (!isDoubleClick(e)) onFlag(img.id, effectiveFlag === f.value ? "none" : f.value);
+                        }}
                         title={tf(f.value)}
                         aria-label={tf(f.value)}
                         aria-pressed={effectiveFlag === f.value}
@@ -451,7 +455,7 @@ const PhotoTile = memo(function PhotoTile({
                   variant="control"
                   size="sm"
                   shape="pill"
-                  onClick={(e) => { e.stopPropagation(); onToggleLike?.(img.id); }}
+                  onClick={(e) => { e.stopPropagation(); if (!isDoubleClick(e)) onToggleLike?.(img.id); }}
                   title={t("like")}
                   aria-label={t("like")}
                   aria-pressed={liked}

@@ -16,7 +16,9 @@ import { compareCaptureDate, hasCaptureDate, orderAfterDrag } from "@/lib/image-
 import { flattenTree } from "@/lib/gallery-sort";
 import { useImageSelection } from "@/hooks/useImageSelection";
 import { useImageUpload } from "@/hooks/useImageUpload";
+import { useErrorText } from "@/hooks/useErrorText";
 import { useGalleryRealtime } from "@/hooks/useGalleryRealtime";
+import { shownMarks, usePendingMarks } from "@/hooks/useImageMarks";
 import { type ImageGroup } from "@/components/admin/AdminImageGrid";
 import { type ArrangeState } from "@/components/admin/GalleryAdminSidebar";
 import { type SettingsTab } from "@/components/admin/GallerySettingsModal";
@@ -33,6 +35,7 @@ export function useGalleryDetail(id: string) {
   const router = useRouter();
   const qc = useQueryClient();
   const t = useTranslations("admin.detail");
+  const errorText = useErrorText();
   const tf = useTranslations("gallery.flags");
   const tfl = useTranslations("gallery.lightbox.flagLabels");
   const ts = useTranslations("gallery.stars");
@@ -202,7 +205,7 @@ export function useGalleryDetail(id: string) {
       setSaveCollectionName("");
       toast.success(t("toast.collectionSaved", { name: c.name, count: c.image_count }));
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   const deleteCollectionMutation = useMutation({
@@ -213,7 +216,7 @@ export function useGalleryDetail(id: string) {
       setDeleteCollectionTarget(null);
       toast.success(t("toast.collectionDeleted"));
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   const updateCollectionMutation = useMutation({
@@ -223,7 +226,7 @@ export function useGalleryDetail(id: string) {
       qc.invalidateQueries({ queryKey: ["collections", id] });
       setRenameCollectionTarget(null);
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   // Membership edits operate on the active collection's current ordered ids.
@@ -258,7 +261,7 @@ export function useGalleryDetail(id: string) {
       setRenameOpen(false);
       toast.success(t("toast.galleryUpdated"));
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   const deleteMutation = useMutation({
@@ -268,7 +271,7 @@ export function useGalleryDetail(id: string) {
       toast.success(t("toast.galleryDeleted"));
       router.push("/admin");
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   const emptyMutation = useMutation({
@@ -280,7 +283,7 @@ export function useGalleryDetail(id: string) {
       setEmptyConfirm(false);
       toast.success(t("toast.galleryCleared"));
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   const coverMutation = useMutation({
@@ -291,7 +294,7 @@ export function useGalleryDetail(id: string) {
       setCoverImageOpen(false);
       toast.success(t("toast.coverUpdated"));
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   const renameImageMutation = useMutation({
@@ -302,7 +305,7 @@ export function useGalleryDetail(id: string) {
       setRenameImageTarget(null);
       toast.success(t("toast.fileRenamed"));
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   const moveImageMutation = useMutation({
@@ -314,7 +317,7 @@ export function useGalleryDetail(id: string) {
       setMoveImageTarget(null);
       toast.success(t("toast.imageMoved"));
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
 
@@ -333,7 +336,7 @@ export function useGalleryDetail(id: string) {
       selection.setMode(false);
       toast.success(t("toast.imagesRenamed", { count }));
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   // Reparent this whole gallery (with its sub-galleries). targetParentId === null → top level.
@@ -345,7 +348,7 @@ export function useGalleryDetail(id: string) {
       setMoveGalleryOpen(false);
       toast.success(t("toast.galleryMoved"));
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   const setHeaderFromImageMutation = useMutation({
@@ -356,7 +359,7 @@ export function useGalleryDetail(id: string) {
       setHeaderImageOpen(true);
       toast.success(t("toast.headerUpdated"));
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   function openSettings(tab: SettingsTab = "general") {
@@ -371,8 +374,10 @@ export function useGalleryDetail(id: string) {
     a.click();
   }
 
-  // Filter → sort → (group)
-  const flagged = images.filter((img) => img.color_flag !== "none").length;
+  // Filter → sort → (group). By what the tiles show, so marks still on their way count, too.
+  const pendingMarks = usePendingMarks();
+  const marksOf = useCallback((img: ImageResponse) => shownMarks(img, pendingMarks), [pendingMarks]);
+  const flagged = images.filter((img) => marksOf(img).flag !== "none").length;
   // "Capture Date" sort is only offered when at least one photo carries EXIF capture metadata;
   // without it the sort falls back to filename so the order is still meaningful.
   const captureSortAvailable = useMemo(() => images.some(hasCaptureDate), [images]);
@@ -384,12 +389,13 @@ export function useGalleryDetail(id: string) {
     const q = arrange.filterName.trim().toLowerCase();
     return (img: ImageResponse) => {
       if (q && !img.original_filename.toLowerCase().includes(q)) return false;
-      if (arrange.flagFilters.size > 0 && !arrange.flagFilters.has(img.color_flag)) return false;
-      if (arrange.ratingFilters.size > 0 && !arrange.ratingFilters.has(img.rating)) return false;
+      const { flag, rating } = marksOf(img);
+      if (arrange.flagFilters.size > 0 && !arrange.flagFilters.has(flag)) return false;
+      if (arrange.ratingFilters.size > 0 && !arrange.ratingFilters.has(rating)) return false;
       if (arrange.commentsOnly && img.comment_count === 0) return false;
       return true;
     };
-  }, [arrange]);
+  }, [arrange, marksOf]);
 
   // Any per-image filter or collection narrows the grid to a subset. Manual drag-reorder must be
   // off then: a reorder sends the *visible* ids, and the backend renumbers only those — the hidden
@@ -418,12 +424,12 @@ export function useGalleryDetail(id: string) {
         case "filename": return a.original_filename.localeCompare(b.original_filename) * dir;
         case "date": return (a.created_at < b.created_at ? -1 : 1) * dir;
         case "captured": return compareCaptureDate(a, b, dir);
-        case "rating": return (a.rating - b.rating) * dir;
+        case "rating": return (marksOf(a).rating - marksOf(b).rating) * dir;
         default: return (a.sort_order - b.sort_order) * dir;
       }
     });
     return sorted;
-  }, [images, matchesPortableFilter, arrange, activeCollection, collections, captureSortAvailable, searchActive, searchResults]);
+  }, [images, matchesPortableFilter, marksOf, arrange, activeCollection, collections, captureSortAvailable, searchActive, searchResults]);
 
   const visibleIds = useMemo(() => filteredSorted.map((img) => img.id), [filteredSorted]);
   const selection = useImageSelection(visibleIds);
@@ -441,13 +447,14 @@ export function useGalleryDetail(id: string) {
     prune(new Set(images.map((img) => img.id)));
   }, [images, prune]);
 
-  // Bulk move: relocate every currently selected image into the chosen gallery, then exit
-  // select mode. Sequential so a failure stops cleanly and surfaces one error.
+  // Bulk move: relocate the images selected at the click into the chosen gallery, then exit select
+  // mode. They have to come along with the click: while the request waits for a connection the
+  // selection can change (another viewer's mark, a filter), and it would take other photos.
+  // Sequential so a failure stops cleanly and surfaces one error.
   const moveSelectionMutation = useMutation({
-    mutationFn: async (targetId: string) => {
-      const ids = selectedImages.map((img) => img.id);
-      for (const imgId of ids) await api.images.move(imgId, targetId);
-      return ids.length;
+    mutationFn: async ({ imgIds, targetId }: { imgIds: string[]; targetId: string }) => {
+      for (const imgId of imgIds) await api.images.move(imgId, targetId);
+      return imgIds.length;
     },
     onSuccess: (count) => {
       qc.invalidateQueries({ queryKey: ["gallery-images"] });
@@ -458,16 +465,15 @@ export function useGalleryDetail(id: string) {
       selection.setMode(false);
       toast.success(t("toast.imagesMoved", { count }));
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
-  // Bulk delete: soft-delete every currently selected image, then exit select mode. Sequential so
-  // a failure stops cleanly and surfaces one error (mirrors the bulk-move pattern).
+  // Bulk delete: soft-delete the images selected at the click, then exit select mode (mirrors the
+  // bulk move above).
   const deleteSelectionMutation = useMutation({
-    mutationFn: async () => {
-      const ids = selectedImages.map((img) => img.id);
-      for (const imgId of ids) await api.images.delete(imgId);
-      return ids.length;
+    mutationFn: async (imgIds: string[]) => {
+      for (const imgId of imgIds) await api.images.delete(imgId);
+      return imgIds.length;
     },
     onSuccess: (count) => {
       qc.invalidateQueries({ queryKey: ["gallery", id] });
@@ -478,7 +484,7 @@ export function useGalleryDetail(id: string) {
       selection.setMode(false);
       toast.success(t("toast.imagesDeleted", { count }));
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   // "Copy filenames" → optionally fold in every descendant gallery's photos. The subtree images
@@ -531,7 +537,7 @@ export function useGalleryDetail(id: string) {
         .map((value) => ({
           key: value as string,
           label: flagName(value),
-          images: filteredSorted.filter((img: ImageResponse) => img.color_flag === value),
+          images: filteredSorted.filter((img: ImageResponse) => marksOf(img).flag === value),
         }))
         .filter((g) => g.images.length > 0);
     }
@@ -540,12 +546,12 @@ export function useGalleryDetail(id: string) {
         .map((value) => ({
           key: `rating:${value}`,
           label: value === 0 ? ts("unrated") : ts("nStars", { count: value }),
-          images: filteredSorted.filter((img: ImageResponse) => img.rating === value),
+          images: filteredSorted.filter((img: ImageResponse) => marksOf(img).rating === value),
         }))
         .filter((g) => g.images.length > 0);
     }
     return undefined;
-  }, [filteredSorted, arrange.groupKey, flagName, ts, searchActive]);
+  }, [filteredSorted, marksOf, arrange.groupKey, flagName, ts, searchActive]);
 
   // Admin photo-grid look: mirror the gallery's client settings (WYSIWYG), unless the instance is
   // set to a custom admin-view override, in which case use that (per-field built-in fallback).
@@ -611,7 +617,7 @@ export function useGalleryDetail(id: string) {
 
   const reorderMutation = useMutation({
     mutationFn: (imageIds: string[]) => api.galleries.reorder(id, imageIds),
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   // Move one or many photos into another gallery via drag-and-drop. Sequential so a failure
@@ -636,11 +642,11 @@ export function useGalleryDetail(id: string) {
                 qc.invalidateQueries({ queryKey: ["gallery-images"] });
                 qc.invalidateQueries({ queryKey: ["galleries"] });
               })
-              .catch((err: Error) => toast.error(err.message)),
+              .catch((err) => toast.error(errorText(err))),
         },
       });
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   function handleDragEnd(e: DragEndEvent) {

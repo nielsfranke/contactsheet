@@ -1,30 +1,38 @@
 // SPDX-FileCopyrightText: 2026 Niels Franke
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { MutationObserver, onlineManager, QueryClient } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ImageResponse } from "@/lib/types";
-import { imageMarkMutation, shownMarks, type MarkWrite } from "./useImageMarks";
+import { sendMark, shownMarks, type MarkWrite } from "./useImageMarks";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
 const target = { shareToken: "tok" };
+const LIST = ["public-images", "tok"];
 const flag = (imageId: string, color_flag: "green" | "red" | "none"): MarkWrite => ({ imageId, mark: { color_flag } });
 const photo = (id: string, color_flag = "none"): ImageResponse => ({ id, color_flag, rating: 0 }) as unknown as ImageResponse;
 
 /** What reached the server, in order: "photo id → flag". */
 let arrived: string[];
-let answer: (call: number) => Response | Promise<Response>;
+let answer: (call: number, id: string) => Response | Promise<Response>;
+let onRefused: ReturnType<typeof vi.fn<(err: unknown) => void>>;
 let qc: QueryClient;
+
+const ok = () => new Response("{}", { status: 200 });
+const set = (write: MarkWrite) => sendMark(qc, target, write, onRefused);
+const flagsInList = () => qc.getQueryData<ImageResponse[]>(LIST)?.map((i) => i.color_flag);
+const underWay = () => qc.isMutating();
 
 beforeEach(() => {
   arrived = [];
-  answer = () => new Response("{}", { status: 200 });
+  answer = ok;
+  onRefused = vi.fn<(err: unknown) => void>();
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     const id = /images\/([^/]+)\/flag/.exec(url)?.[1] ?? url;
     const { flag: sent } = JSON.parse(init.body as string);
     arrived.push(`${id} → ${sent}`);
-    const res = await answer(arrived.length);
+    const res = await answer(arrived.length, id);
     return res.ok ? new Response(JSON.stringify(photo(id, sent)), { status: 200 }) : res;
   });
   qc = new QueryClient();
@@ -39,65 +47,89 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function marks(onRefused = vi.fn()) {
-  const observer = new MutationObserver(qc, imageMarkMutation(qc, target, onRefused));
-  // What React Query does on every render: hand the current render's options to the running write.
-  const rerender = () => observer.setOptions(imageMarkMutation(qc, target, onRefused));
-  return { set: (write: MarkWrite) => void observer.mutate(write).catch(() => {}), rerender, onRefused };
-}
-
-describe("imageMarkMutation", () => {
-  it("writes a mark made offline to the photo it was made on, not to the one shown later", async () => {
-    qc.setQueryData(["public-images", "tok"], [photo("first"), photo("second")]);
-    const { set, rerender } = marks();
+describe("sendMark", () => {
+  it("sends marks made offline once the connection is back, each to its own photo", async () => {
+    qc.setQueryData(LIST, [photo("first"), photo("second")]);
     onlineManager.setOnline(false);
     set(flag("first", "green"));
-    rerender(); // the viewer pages on to the second photo
     await vi.waitFor(() => expect(qc.getMutationCache().getAll()[0].state.isPaused).toBe(true));
     expect(arrived).toEqual([]);
 
     onlineManager.setOnline(true);
-    await vi.waitFor(() => expect(arrived).toEqual(["first → green"]));
-    await vi.waitFor(() =>
-      expect(qc.getQueryData<ImageResponse[]>(["public-images", "tok"])?.map((i) => i.color_flag)).toEqual(["green", "none"]),
-    );
+    await vi.waitFor(() => expect(flagsInList()).toEqual(["green", "none"]));
+    expect(arrived).toEqual(["first → green"]);
   });
 
-  it("sends marks one after another, in the order they were made", async () => {
+  it("keeps the order on one photo", async () => {
     let running = 0;
     let atOnce = 0;
     answer = async () => {
       atOnce = Math.max(atOnce, ++running);
       await new Promise((r) => setTimeout(r, 5));
       running--;
-      return new Response("{}", { status: 200 });
+      return ok();
     };
-    const { set } = marks();
     onlineManager.setOnline(false);
     set(flag("first", "green"));
-    set(flag("second", "red"));
     set(flag("first", "red"));
+    set(flag("first", "none"));
     onlineManager.setOnline(true);
-    await vi.waitFor(() => expect(arrived).toEqual(["first → green", "second → red", "first → red"]));
+    await vi.waitFor(() => expect(arrived).toEqual(["first → green", "first → red", "first → none"]));
     expect(atOnce).toBe(1);
+  });
+
+  it("holds up no other photo when an answer is slow or never comes", async () => {
+    answer = (_call, id) => (id === "stuck" ? new Promise<Response>(() => {}) : ok());
+    qc.setQueryData(LIST, [photo("stuck"), photo("b"), photo("c")]);
+    set(flag("stuck", "green"));
+    set(flag("b", "green"));
+    set(flag("c", "red"));
+    await vi.waitFor(() => expect(flagsInList()).toEqual(["none", "green", "red"]));
+    expect(underWay()).toBe(1);
   });
 
   it("tries again when the server hiccups", async () => {
     vi.useFakeTimers();
     answer = (call) => new Response("", { status: call === 1 ? 502 : 200 });
-    const { set, onRefused } = marks();
     set(flag("first", "green"));
     await vi.advanceTimersByTimeAsync(5_000);
     expect(arrived).toEqual(["first → green", "first → green"]);
     expect(onRefused).not.toHaveBeenCalled();
   });
 
+  it("waits out the rate limit instead of dropping the mark", async () => {
+    vi.useFakeTimers();
+    answer = (call) => new Response("", { status: call <= 6 ? 429 : 200 });
+    set(flag("first", "green"));
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(arrived).toHaveLength(7);
+    expect(underWay()).toBe(0);
+    expect(onRefused).not.toHaveBeenCalled();
+  });
+
   it("reports a refusal at once and doesn't insist", async () => {
     answer = () => new Response(JSON.stringify({ detail: "no" }), { status: 403 });
-    const { set, onRefused } = marks();
     set(flag("first", "green"));
     await vi.waitFor(() => expect(onRefused).toHaveBeenCalledTimes(1));
     expect(arrived).toEqual(["first → green"]);
+  });
+
+  it("doesn't let a list that was read before the mark take it back", async () => {
+    const lists: ((photos: ImageResponse[]) => void)[] = [];
+    const list = new QueryObserver<ImageResponse[]>(qc, {
+      queryKey: LIST,
+      queryFn: () => new Promise((resolve) => lists.push(resolve)),
+      initialData: [photo("first")],
+    });
+    const stop = list.subscribe(() => {}); // starts loading: the server reads the list now …
+    await vi.waitFor(() => expect(lists).toHaveLength(1));
+    set(flag("first", "green")); // … and stores the mark after that
+    await vi.waitFor(() => expect(lists).toHaveLength(2)); // loaded once more
+    lists[0]([photo("first")]);
+    lists[1]([photo("first", "green")]);
+    await vi.waitFor(() => expect(qc.isFetching()).toBe(0));
+    expect(flagsInList()).toEqual(["green"]);
+    stop();
   });
 });
 

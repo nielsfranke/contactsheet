@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
+import { useErrorText } from "@/hooks/useErrorText";
 import { api } from "@/lib/api";
 import type { GalleryResponse } from "@/lib/types";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,16 @@ import { toast } from "sonner";
 type Destination = "new" | "existing";
 type Operation = "copy" | "move";
 type Placement = "sub" | "top";
+
+/** What was chosen when the button was pressed. */
+interface Job {
+  destination: Destination;
+  name: string;
+  placement: Placement;
+  operation: Operation;
+  targetId: string | null;
+  navigate: boolean;
+}
 
 interface Props {
   open: boolean;
@@ -69,6 +80,7 @@ export function CreateGalleryFromImagesDialog({
 }: Props) {
   const t = useTranslations("admin.detail.fromImages");
   const tc = useTranslations("common");
+  const errorText = useErrorText();
   const router = useRouter();
   const qc = useQueryClient();
 
@@ -83,24 +95,26 @@ export function CreateGalleryFromImagesDialog({
   // so it always starts fresh for the new source set — no reset effect needed.
 
   const submit = useMutation({
-    mutationFn: async (navigate: boolean) => {
-      if (destination === "new") {
+    // The choices come along with the click. The dialog can still be changed while the photos are on
+    // their way, and a "copy" must not end like a "move", which deletes the collection.
+    mutationFn: async (job: Job) => {
+      if (job.destination === "new") {
         const g = await api.galleries.derive(sourceGalleryId, {
-          name: name.trim(),
+          name: job.name,
           image_ids: imageIds,
-          parent_id: placement === "sub" ? sourceGalleryId : null,
-          operation,
+          parent_id: job.placement === "sub" ? sourceGalleryId : null,
+          operation: job.operation,
         });
-        return { targetId: g.id, navigate };
+        return g.id;
       }
       await api.galleries.transferImages(sourceGalleryId, {
         image_ids: imageIds,
-        target_gallery_id: targetId as string,
-        operation,
+        target_gallery_id: job.targetId as string,
+        operation: job.operation,
       });
-      return { targetId: targetId as string, navigate };
+      return job.targetId as string;
     },
-    onSuccess: async ({ targetId: dest, navigate }) => {
+    onSuccess: async (dest, { operation, navigate }) => {
       qc.invalidateQueries({ queryKey: ["galleries"] });
       qc.invalidateQueries({ queryKey: ["gallery-images", dest] });
       if (operation === "move") {
@@ -120,8 +134,10 @@ export function CreateGalleryFromImagesDialog({
       onOpenChange(false);
       if (navigate) router.push(`/admin/galleries/${dest}`);
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
+  const send = (navigate: boolean) =>
+    submit.mutate({ destination, name: name.trim(), placement, operation, targetId, navigate });
 
   const valid =
     imageIds.length > 0 &&
@@ -164,7 +180,7 @@ export function CreateGalleryFromImagesDialog({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={t("namePlaceholder")}
-              onKeyDown={(e) => { if (e.key === "Enter" && valid && !submit.isPending) submit.mutate(true); }}
+              onKeyDown={(e) => { if (e.key === "Enter" && valid && !submit.isPending) send(true); }}
             />
             <div className="space-y-1.5">
               <p className="text-sm font-medium text-foreground">{t("placement")}</p>
@@ -236,10 +252,10 @@ export function CreateGalleryFromImagesDialog({
         <div className="flex items-center justify-between pt-1">
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>{tc("cancel")}</Button>
           <div className="flex gap-2">
-            <Button variant="outline" size="sm" disabled={!valid || submit.isPending} onClick={() => submit.mutate(false)}>
+            <Button variant="outline" size="sm" disabled={!valid || submit.isPending} onClick={() => send(false)}>
               {destination === "new" ? t("create") : t("apply")}
             </Button>
-            <Button size="sm" disabled={!valid || submit.isPending} onClick={() => submit.mutate(true)}>
+            <Button size="sm" disabled={!valid || submit.isPending} onClick={() => send(true)}>
               {destination === "new" ? t("createOpen") : t("applyOpen")}
             </Button>
           </div>

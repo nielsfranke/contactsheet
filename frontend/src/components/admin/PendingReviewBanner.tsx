@@ -21,7 +21,8 @@ export function PendingReviewBanner({ galleryId, images }: { galleryId: string; 
   const pendingIds = images.filter((i) => i.moderation_status === "pending").map((i) => i.id);
 
   const approveAll = useMutation({
-    mutationFn: () => api.images.approveBulk(galleryId, pendingIds),
+    // What was pending at the click: an upload that comes in while this waits has to be looked at first.
+    mutationFn: (imageIds: string[]) => api.images.approveBulk(galleryId, imageIds),
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ["gallery-images", galleryId] });
       toast.success(t("approved", { count: res.approved }));
@@ -40,7 +41,7 @@ export function PendingReviewBanner({ galleryId, images }: { galleryId: string; 
         size="sm"
         variant="outline"
         disabled={approveAll.isPending}
-        onClick={() => approveAll.mutate()}
+        onClick={() => approveAll.mutate(pendingIds)}
       >
         {approveAll.isPending ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
         {t("approveAll")}

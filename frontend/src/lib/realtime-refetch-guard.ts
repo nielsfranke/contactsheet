@@ -55,23 +55,26 @@ export function createRefetchGuard(qc: QueryClient, now: () => number = Date.now
 }
 
 /**
- * Images this browser just flagged/rated itself. Their realtime "flag" echo would otherwise
- * refetch the whole image list right after the mutation already patched the one row in place.
+ * Images this browser is flagging/rating itself. Their realtime "flag" echo would otherwise refetch
+ * the whole image list, although the mutation patches the one row in place. The echo can come any
+ * time from sending the write (on a slow line long before its answer) until shortly after.
  */
 const OWN_WRITE_WINDOW_MS = 3000;
-const ownImageWrites = new Map<string, number>();
+const ownImageWrites = new Map<string, number>(); // image id → until when an echo is our own
 
-export function markOwnImageWrite(imageId: string): void {
-  ownImageWrites.set(imageId, Date.now());
+export async function asOwnImageWrite<T>(imageId: string, send: () => Promise<T>): Promise<T> {
+  ownImageWrites.set(imageId, Infinity);
+  try {
+    return await send();
+  } finally {
+    ownImageWrites.set(imageId, Date.now() + OWN_WRITE_WINDOW_MS);
+  }
 }
 
 export function isRecentOwnImageWrite(imageId: string | undefined | null): boolean {
-  if (!imageId) return false;
-  const t = ownImageWrites.get(imageId);
-  if (t === undefined) return false;
-  if (Date.now() - t > OWN_WRITE_WINDOW_MS) {
-    ownImageWrites.delete(imageId);
-    return false;
-  }
-  return true;
+  const until = imageId ? ownImageWrites.get(imageId) : undefined;
+  if (until === undefined) return false;
+  if (Date.now() <= until) return true;
+  ownImageWrites.delete(imageId!);
+  return false;
 }

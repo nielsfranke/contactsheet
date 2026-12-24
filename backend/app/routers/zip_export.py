@@ -11,6 +11,7 @@ from app.auth.dependencies import get_current_admin
 from app.database import get_db
 from app.repositories import gallery_repo, image_repo, zip_job_repo
 from app.schemas.zip_job import ZipJobCreate, ZipJobResponse
+from app.services import gallery_service
 from app.tasks.zip_task import build_zip, build_zip_for_images, build_zip_multi, safe_folder
 
 router = APIRouter(prefix="/api/galleries", tags=["zip"])
@@ -54,7 +55,7 @@ def create_zip_job(
         gallery_image_ids = {img.id for img in image_repo.get_by_gallery(db, gallery_id)}
         wanted = [iid for iid in body.image_ids if iid in gallery_image_ids]
         if not wanted:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Nothing to download in the current selection")
+            raise gallery_service.nothing_to_download()
         job = zip_job_repo.create(db, gallery_id, "all")
         background_tasks.add_task(build_zip_for_images, job.id, gallery_id, wanted)
         return _to_response(job)
@@ -74,7 +75,7 @@ def create_zip_job(
             for c in selected:
                 entries.append((c.id, safe_folder(c.name)))
         if sum(counts.get(gid, 0) for gid, _ in entries) == 0:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Nothing to download in the current selection")
+            raise gallery_service.nothing_to_download()
         job = zip_job_repo.create(db, gallery_id, "all")
         background_tasks.add_task(build_zip_multi, job.id, entries)
         return _to_response(job)

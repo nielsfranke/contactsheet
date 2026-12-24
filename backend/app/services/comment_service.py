@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.errors import CodedHTTPException
 from app.realtime import publish as realtime_publish
 from app.repositories import activity_repo, comment_repo, image_repo
 from app.schemas.comment import CommentCreate, CommentResponse, CommentUpdate
@@ -41,8 +42,10 @@ def delete_comment(
     if not is_admin:
         name = (requester_name or "").strip().lower()
         if not name or comment.author_name.strip().lower() != name:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail="You can only delete your own comments"
+            raise CodedHTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                code="comment_forbidden",
+                detail="You can only delete your own comments",
             )
     comment_repo.delete(db, comment)
     realtime_publish(gallery_id, "comment", image_id=image_id)

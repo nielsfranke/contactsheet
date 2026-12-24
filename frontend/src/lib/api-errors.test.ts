@@ -15,7 +15,8 @@ describe("getErrorCode", () => {
   it("names the failures that arrive without one", () => {
     expect(getErrorCode(failed(429))).toBe("rate_limited");
     expect(getErrorCode(failed(502))).toBe("server_error");
-    expect(getErrorCode(failed(404))).toBeUndefined();
+    expect(getErrorCode(failed(404, { detail: "Image not found" }))).toBe("not_found");
+    expect(getErrorCode(failed(409))).toBeUndefined();
   });
 });
 

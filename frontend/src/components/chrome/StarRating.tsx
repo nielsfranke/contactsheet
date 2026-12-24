@@ -5,6 +5,7 @@
 
 import { useState } from "react";
 import { useTranslations } from "next-intl";
+import { isDoubleClick } from "@/lib/double-click";
 import { Icons } from "@/lib/ui-icons";
 
 /**
@@ -70,7 +71,7 @@ export function StarRating({
             onMouseEnter={() => setHover(star)}
             onClick={(e) => {
               e.stopPropagation();
-              onChange(value === star ? 0 : star);
+              if (!isDoubleClick(e)) onChange(value === star ? 0 : star);
             }}
           >
             <Star

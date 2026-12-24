@@ -11,7 +11,8 @@
     "close": "Close",
     "confirm": "OK",
     "delete": "Delete",
-    "clear": "Clear"
+    "clear": "Clear",
+    "stillSaving": "Still saving. Please keep this page open."
   },
   "gallery": {
     "notFound": {
@@ -1346,9 +1347,21 @@
     "comments_disabled": "Comments are no longer enabled for this gallery.",
     "watermark_unavailable": "The photos can't be shown right now because the watermark couldn't be applied. Please let the photographer know.",
     "zip_selection_expired": "This download link has expired. Please start the download again from the gallery.",
+    "not_found": "This no longer exists. Please reload the page.",
+    "gallery_expired": "This gallery has expired.",
+    "review_disabled": "This gallery is no longer open for feedback.",
+    "flags_disabled": "Ratings are no longer enabled for this gallery.",
+    "likes_disabled": "Likes are no longer enabled for this gallery.",
+    "voting_disabled": "Team voting is no longer enabled for this gallery.",
+    "collections_disabled": "Collections are no longer enabled for this gallery.",
+    "comment_forbidden": "You can only delete your own comments.",
+    "downloads_disabled": "Downloads are no longer enabled for this gallery.",
+    "nothing_to_download": "There is nothing to download in this selection.",
+    "original_missing": "The file of a photo is missing on the server. The photo stays where it is.",
     "files_not_uploaded": "{count, plural, one {Not uploaded: {names}.} other {# files not uploaded: {names}.}} {reason}",
     "network_error": "No connection to the server. Please check your internet connection and try again.",
     "server_error": "The server isn't answering properly right now. Please try again in a moment.",
-    "unknown": "That didn't work. Please try again."
+    "unknown": "That didn't work. Please try again.",
+    "sendAgain": "Send again"
   }
 }

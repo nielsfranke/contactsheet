@@ -367,7 +367,7 @@ export function GalleryDetailDialogs({
           <TrashNote />
           <div className="flex gap-2 justify-end pt-2">
             <Button variant="outline" size="sm" onClick={() => setDeleteSelectionConfirm(false)}>{tc("cancel")}</Button>
-            <Button size="sm" variant="destructive" onClick={() => deleteSelectionMutation.mutate()} disabled={deleteSelectionMutation.isPending}>
+            <Button size="sm" variant="destructive" onClick={() => deleteSelectionMutation.mutate(selectedImages.map((img) => img.id))} disabled={deleteSelectionMutation.isPending}>
               {deleteSelectionMutation.isPending ? t("deletingSelection") : t("deleteSelectionConfirm")}
             </Button>
           </div>
@@ -516,7 +516,7 @@ export function GalleryDetailDialogs({
                       onClick={() => {
                         if (isCurrent) return;
                         if (moveImageTarget) moveImageMutation.mutate({ imgId: moveImageTarget.id, targetId: g.id });
-                        else moveSelectionMutation.mutate(g.id);
+                        else moveSelectionMutation.mutate({ imgIds: selectedImages.map((img) => img.id), targetId: g.id });
                       }}
                       disabled={isCurrent || moveBusy}
                       className={cn(

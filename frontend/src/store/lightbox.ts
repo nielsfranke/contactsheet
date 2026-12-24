@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { create } from "zustand";
+import { setPaged } from "@/lib/double-click";
 import type { ImageResponse } from "@/lib/types";
 
 /** What the lightbox should reveal on open, when a click expresses intent (e.g. the comment badge
@@ -27,13 +28,21 @@ interface LightboxState {
   goTo: (index: number) => void;
 }
 
+/** The viewer goes to another photo, unlike `syncImages`, where the list has changed under them. */
+function pageTo(currentIndex: number) {
+  setPaged(true);
+  return { currentIndex };
+}
+
 export const useLightboxStore = create<LightboxState>((set, get) => ({
   isOpen: false,
   images: [],
   currentIndex: 0,
   intent: {},
-  open: (images, index, intent = {}) =>
-    set({ isOpen: true, images, currentIndex: index, intent }),
+  open: (images, index, intent = {}) => {
+    setPaged(false);
+    set({ isOpen: true, images, currentIndex: index, intent });
+  },
   syncImages: (images) => {
     const { isOpen, images: prev, currentIndex } = get();
     if (!isOpen) return;
@@ -56,19 +65,19 @@ export const useLightboxStore = create<LightboxState>((set, get) => ({
   next: () => {
     const { images, currentIndex } = get();
     if (!images.length) return; // `% 0` is NaN — a keypress racing close-on-empty must not desync
-    set({ currentIndex: (currentIndex + 1) % images.length });
+    set(pageTo((currentIndex + 1) % images.length));
   },
   prev: () => {
     const { images, currentIndex } = get();
     if (!images.length) return;
-    set({ currentIndex: (currentIndex - 1 + images.length) % images.length });
+    set(pageTo((currentIndex - 1 + images.length) % images.length));
   },
   // Jump straight to an index (no wrap) — used by the mobile scroll-snap carousel, which reports
   // the settled slide. Clamped to range so a stray scroll value can't desync.
   goTo: (index: number) => {
     const { images, currentIndex } = get();
     if (index >= 0 && index < images.length && index !== currentIndex) {
-      set({ currentIndex: index });
+      set(pageTo(index));
     }
   },
 }));

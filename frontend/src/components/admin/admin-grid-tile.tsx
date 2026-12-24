@@ -13,6 +13,7 @@ import { showsFlags, showsStars } from "@/lib/types";
 import { previewSrcSet } from "@/lib/gridLayout";
 import { cn } from "@/lib/utils";
 import { AlertCircle, Loader2, Trash2, Ban, MoreVertical, Frame, Image as ImageIcon, FolderInput, UploadCloud, Check, Clock, Layers, RotateCw } from "lucide-react";
+import { isDoubleClick } from "@/lib/double-click";
 import { Icons } from "@/lib/ui-icons";
 import { OverlayPill, overlayPillVariants } from "@/components/chrome/OverlayPill";
 import { MediaBadge } from "@/components/chrome/MediaBadge";
@@ -343,7 +344,10 @@ export function AdminTile({
                   {FLAG_COLORS.map((f) => (
                     <button
                       key={f.value}
-                      onClick={(e) => { e.stopPropagation(); setFlag(shownFlag === f.value ? "none" : f.value); }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (!isDoubleClick(e)) setFlag(shownFlag === f.value ? "none" : f.value);
+                      }}
                       title={tflag(f.value)}
                       aria-label={tflag(f.value)}
                       aria-pressed={shownFlag === f.value}

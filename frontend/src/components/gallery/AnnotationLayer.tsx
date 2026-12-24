@@ -9,6 +9,7 @@ import { Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Anchor, AnchorPoint, Comment } from "@/lib/types";
 import type { LightboxTones } from "@/lib/lightbox-theme";
+import { useSendDraft } from "@/hooks/useSendDraft";
 import { fitStroke } from "@/lib/stroke";
 
 interface Props {
@@ -24,9 +25,8 @@ interface Props {
   color: string;
   /** Stroke width (px) for a new freehand mark. */
   strokeWidth?: number;
-  /** Save a mark; resolves to whether it was accepted. Drawing and text stay open until it was. */
-  onCreate: (anchor: Anchor, text: string) => Promise<boolean>;
-  creating?: boolean;
+  /** Save a mark; rejects if it wasn't accepted. Drawing and text stay open until it was. */
+  onCreate: (anchor: Anchor, text: string) => Promise<unknown>;
   /** Stable mark number per comment id (shared with the comment list so labels match). */
   numbers?: Record<string, number>;
   /** Comment id currently highlighted (hovered in either the overlay or the comment list). */
@@ -145,7 +145,6 @@ export function AnnotationLayer({
   color,
   strokeWidth = DEFAULT_STROKE,
   onCreate,
-  creating = false,
   numbers,
   highlightId,
   onHover,
@@ -161,6 +160,9 @@ export function AnnotationLayer({
   const [stroke, setStroke] = useState<AnchorPoint[] | null>(null); // in-progress drag
   const [pending, setPending] = useState<Anchor | null>(null); // finished, awaiting a note
   const [note, setNote] = useState("");
+  // Kept here, for this photo's note alone: one still on its way for the last photo must not block it.
+  const [saving, setSaving] = useState(false);
+  const sendDraft = useSendDraft();
 
   const anchored = comments
     .filter((c) => c.anchor)
@@ -212,12 +214,16 @@ export function AnnotationLayer({
   }
 
   function cancel() {
-    if (!creating) discard(); // already on its way: too late to take it back
+    if (!saving) discard(); // already on its way: too late to take it back
   }
 
   async function save() {
-    if (!pending || !note.trim() || creating) return;
-    if (await onCreate(pending, note.trim())) discard();
+    const text = note.trim();
+    if (!pending || !text || saving) return;
+    setSaving(true);
+    const accepted = await sendDraft(text, () => onCreate(pending, text));
+    setSaving(false);
+    if (accepted) discard();
   }
 
   if (!rect) {
@@ -451,7 +457,7 @@ export function AnnotationLayer({
               onChange={(e) => setNote(e.target.value)}
               placeholder={t("notePlaceholder")}
               maxLength={2000}
-              readOnly={creating}
+              readOnly={saving}
               rows={3}
               className={`w-full resize-none rounded-md border ${tones.field} text-sm p-2 focus:outline-none focus:ring-2 focus:ring-ring`}
               onKeyDown={(e) => {
@@ -467,7 +473,7 @@ export function AnnotationLayer({
                 variant="ghost"
                 size="sm"
                 className={`h-7 text-xs px-3 ${tones.strong} ${tones.hoverBg} ${tones.hoverStrong}`}
-                disabled={creating}
+                disabled={saving}
                 onClick={cancel}
               >
                 {t("cancel")}
@@ -476,10 +482,10 @@ export function AnnotationLayer({
                 type="button"
                 size="sm"
                 className="h-7 text-xs px-3"
-                disabled={!note.trim() || creating}
+                disabled={!note.trim() || saving}
                 onClick={save}
               >
-                {creating ? <Loader2 size={12} className="animate-spin" aria-label={t("save")} /> : t("save")}
+                {saving ? <Loader2 size={12} className="animate-spin" aria-label={t("save")} /> : t("save")}
               </Button>
             </div>
           </div>

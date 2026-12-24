@@ -3,6 +3,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import { useLightboxStore } from "./lightbox";
+import { isDoubleClick } from "@/lib/double-click";
 import type { ImageResponse } from "@/lib/types";
 
 /** Minimal ImageResponse stand-ins — the store only ever reads identity/length, never fields. */
@@ -125,5 +126,25 @@ describe("syncImages", () => {
     const before = useLightboxStore.getState().images;
     store.syncImages([...list]); // same item identities → no state churn
     expect(useLightboxStore.getState().images).toBe(before);
+  });
+
+  it("tells a flag for the next photo from the second half of a double click", () => {
+    const green = {} as EventTarget & Element; // the same button for every photo
+    let now = 1000;
+    const quickClick = () => isDoubleClick({ currentTarget: green, timeStamp: (now += 100), detail: 2 });
+    const store = useLightboxStore.getState();
+    const images = imgs(4);
+    store.open(images, 0);
+    expect(quickClick()).toBe(true); // the rest of the double click on the tile
+    store.next();
+    expect(quickClick()).toBe(false);
+    store.prev();
+    expect(quickClick()).toBe(false);
+    store.goTo(2);
+    expect(quickClick()).toBe(false);
+    // The flag takes the photo out of a filtered list, the next one moves up: nobody has paged.
+    store.syncImages([images[0], images[1], images[3]]);
+    expect(useLightboxStore.getState().images[useLightboxStore.getState().currentIndex].id).toBe("img-3");
+    expect(quickClick()).toBe(true);
   });
 });

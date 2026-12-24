@@ -11,7 +11,8 @@
     "close": "Schließen",
     "confirm": "OK",
     "delete": "Löschen",
-    "clear": "Leeren"
+    "clear": "Leeren",
+    "stillSaving": "Wird noch gespeichert. Bitte die Seite offen lassen."
   },
   "gallery": {
     "notFound": {
@@ -1346,9 +1347,21 @@
     "comments_disabled": "Kommentare sind für diese Galerie nicht mehr aktiviert.",
     "watermark_unavailable": "Die Fotos können gerade nicht angezeigt werden, weil das Wasserzeichen fehlt. Bitte dem Fotografen Bescheid geben.",
     "zip_selection_expired": "Dieser Download-Link ist abgelaufen. Bitte den Download in der Galerie neu starten.",
+    "not_found": "Das gibt es nicht mehr. Bitte die Seite neu laden.",
+    "gallery_expired": "Diese Galerie ist abgelaufen.",
+    "review_disabled": "In dieser Galerie ist kein Feedback mehr möglich.",
+    "flags_disabled": "Bewertungen sind für diese Galerie nicht mehr aktiviert.",
+    "likes_disabled": "Likes sind für diese Galerie nicht mehr aktiviert.",
+    "voting_disabled": "Die Team-Abstimmung ist für diese Galerie nicht mehr aktiviert.",
+    "collections_disabled": "Sammlungen sind für diese Galerie nicht mehr aktiviert.",
+    "comment_forbidden": "Du kannst nur deine eigenen Kommentare löschen.",
+    "downloads_disabled": "Downloads sind für diese Galerie nicht mehr aktiviert.",
+    "nothing_to_download": "In dieser Auswahl gibt es nichts zum Herunterladen.",
+    "original_missing": "Die Datei zu einem Foto fehlt auf dem Server. Das Foto bleibt, wo es ist.",
     "files_not_uploaded": "{count, plural, one {Nicht hochgeladen: {names}.} other {# Dateien nicht hochgeladen: {names}.}} {reason}",
     "network_error": "Keine Verbindung zum Server. Bitte die Internetverbindung prüfen und erneut versuchen.",
     "server_error": "Der Server antwortet gerade nicht richtig. Bitte gleich noch einmal versuchen.",
-    "unknown": "Das hat nicht geklappt. Bitte erneut versuchen."
+    "unknown": "Das hat nicht geklappt. Bitte erneut versuchen.",
+    "sendAgain": "Erneut senden"
   }
 }

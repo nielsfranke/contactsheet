@@ -18,10 +18,12 @@ import { api } from "@/lib/api";
 import { lightboxTones } from "@/lib/lightbox-theme";
 import { formatExposure } from "@/lib/exif-format";
 import { previewSrcSet, withGalleryToken } from "@/lib/gridLayout";
+import { isDoubleClick } from "@/lib/double-click";
 import { Icons } from "@/lib/ui-icons";
 import { toast } from "sonner";
 import { useErrorText } from "@/hooks/useErrorText";
 import { shownMarks, useImageMarks } from "@/hooks/useImageMarks";
+import { REVIEW_WRITE } from "@/hooks/useUnsavedGuard";
 import { useLightboxKeys } from "./lightbox-keys";
 import { usePinchZoom } from "@/hooks/usePinchZoom";
 import { useZoomSlider } from "@/hooks/useZoomSlider";
@@ -399,6 +401,7 @@ export function Lightbox({
   }
 
   const addAnnotation = useMutation({
+    mutationKey: [REVIEW_WRITE, "annotation"],
     mutationFn: ({ imageId, anchor, text, name }: { imageId: string; anchor: Anchor; text: string; name: string }) =>
       adminGalleryId
         ? api.galleries.addImageComment(adminGalleryId, imageId, { author_name: name, text, anchor })
@@ -411,7 +414,6 @@ export function Lightbox({
       );
       refreshComments(imageId);
     },
-    onError: (err) => toast.error(errorText(err)),
   });
 
   function toggleAnnotate() {
@@ -431,18 +433,10 @@ export function Lightbox({
     setShowComments(true);
   }
 
-  /** Resolves to whether the server took it — until then the pen layer keeps drawing and text. */
-  async function handleCreateAnnotation(anchor: Anchor, text: string): Promise<boolean> {
-    if (!reviewerName) {
-      setNeedName(true);
-      return false;
-    }
-    try {
-      await addAnnotation.mutateAsync({ imageId: image.id, anchor, text, name: reviewerName });
-      return true;
-    } catch {
-      return false; // the mutation's onError has said why
-    }
+  /** Rejects if the server doesn't take it: the pen layer keeps drawing and text until it does. */
+  function handleCreateAnnotation(anchor: Anchor, text: string): Promise<unknown> {
+    // Drawing starts with a name (toggleAnnotate), so there is one.
+    return addAnnotation.mutateAsync({ imageId: image.id, anchor, text, name: reviewerName ?? "" });
   }
 
   useLightboxKeys({ close, next, prev });
@@ -839,7 +833,6 @@ export function Lightbox({
             color={ANNOTATION_COLOR}
             strokeWidth={strokeWidth}
             onCreate={handleCreateAnnotation}
-            creating={addAnnotation.isPending}
             numbers={annoNumbers}
             highlightId={hoveredAnno}
             onHover={handleAnnoHover}
@@ -1155,7 +1148,7 @@ export function Lightbox({
                 {FLAG_COLORS.map((f) => (
                   <button
                     key={f.value}
-                    onClick={() => handleFlag(f.value)}
+                    onClick={(e) => { if (!isDoubleClick(e)) handleFlag(f.value); }}
                     title={t(`flagLabels.${f.value}`)}
                     aria-label={t(`flagLabels.${f.value}`)}
                     aria-pressed={effectiveFlag === f.value}
@@ -1186,7 +1179,7 @@ export function Lightbox({
           {/* Like */}
           {likesEnabled && (
             <button
-              onClick={() => onToggleLike?.(image.id)}
+              onClick={(e) => { if (!isDoubleClick(e)) onToggleLike?.(image.id); }}
               aria-label={t("like")}
               aria-pressed={liked}
               className={`flex items-center gap-1 h-9 px-1.5 -mr-1.5 sm:h-auto sm:px-0 sm:mr-0 rounded ${muted} hover:text-red-400 transition-colors outline-none focus-visible:ring-2 ${light ? "focus-visible:ring-black/60" : "focus-visible:ring-white"}`}

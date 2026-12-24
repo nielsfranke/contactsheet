@@ -69,6 +69,12 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   }
 }
 
+/** For the small writes that come one per click: the browser finishes sending them even if the page is
+ *  closed meanwhile, and a line that has gone silent is given up, so that they can be tried again. */
+function brief(): RequestInit {
+  return { keepalive: true, signal: AbortSignal.timeout(30_000) };
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await send(path, {
     ...init,
@@ -189,8 +195,10 @@ export function getErrorCode(err: unknown): string | undefined {
     if (typeof code === "string") return code;
     // The rate limiter (slowapi) returns a 429 with no detail/code — surface a stable code so
     // callers can show a localized "slow down" message. Same for a server (or the proxy in front
-    // of one that is just restarting) that fails without telling why.
+    // of one that is just restarting) that fails without telling why, and for a photo, comment or
+    // collection somebody else has deleted since the page was loaded.
     const status = (err as { status?: unknown }).status;
+    if (status === 404) return "not_found";
     if (status === 429) return "rate_limited";
     if (typeof status === "number" && status >= 500) return "server_error";
   }
@@ -538,6 +546,7 @@ export const api = {
     },
     update: (id: string, data: ImageUpdate) =>
       request<ImageResponse>(`/api/images/${id}`, {
+        ...brief(),
         method: "PATCH",
         body: JSON.stringify(data),
       }),
@@ -621,18 +630,21 @@ export const api = {
       }),
     flagImage: (token: string, imageId: string, flag: string, galleryToken?: string) =>
       request<ImageResponse>(`/api/public/g/${token}/images/${imageId}/flag`, {
+        ...brief(),
         method: "POST",
         body: JSON.stringify({ flag }),
         headers: authHeaders(galleryToken),
       }),
     rateImage: (token: string, imageId: string, rating: number, galleryToken?: string) =>
       request<ImageResponse>(`/api/public/g/${token}/images/${imageId}/rate`, {
+        ...brief(),
         method: "POST",
         body: JSON.stringify({ rating }),
         headers: authHeaders(galleryToken),
       }),
     likeImage: (token: string, imageId: string, reviewer: string, galleryToken?: string) =>
       request<ImageResponse>(`/api/public/g/${token}/images/${imageId}/like`, {
+        ...brief(),
         method: "POST",
         body: JSON.stringify({ reviewer }),
         headers: authHeaders(galleryToken),
@@ -662,12 +674,14 @@ export const api = {
       }),
     setVote: (token: string, imageId: string, reviewerName: string, colorFlag: string, galleryToken?: string) =>
       request<Vote>(`/api/public/g/${token}/images/${imageId}/vote`, {
+        ...brief(),
         method: "PUT",
         body: JSON.stringify({ reviewer_name: reviewerName, color_flag: colorFlag }),
         headers: authHeaders(galleryToken),
       }),
     setRatingVote: (token: string, imageId: string, reviewerName: string, rating: number, galleryToken?: string) =>
       request<Vote>(`/api/public/g/${token}/images/${imageId}/vote`, {
+        ...brief(),
         method: "PUT",
         body: JSON.stringify({ reviewer_name: reviewerName, rating }),
         headers: authHeaders(galleryToken),

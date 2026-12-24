@@ -5,6 +5,10 @@
 
 * a flag set while the connection is down belongs to the photo it was set on, not to the one that
   is open when the connection comes back;
+* on a slow line the marks of several photos travel side by side, count for the filter at once, and
+  keep the page from being closed unasked until they are stored;
+* a double click on a flag sets it, once, and "flag, next photo, flag" sets both, however fast;
+* a comment the server didn't take is not lost because the client has paged on;
 * "Download 2 files" with a collection open downloads those two, through the real chain of check,
   selection key and streamed ZIP."""
 
@@ -61,6 +65,17 @@ def _images(admin, gallery: dict) -> list[dict]:
     return admin.get(f"/api/galleries/{gallery['id']}/images").json()
 
 
+def _stored_flags(admin, gallery: dict, expected: dict[str, str]) -> dict[str, str]:
+    """The flags by filename as soon as they are as expected, or as they are after 20 seconds."""
+    flags: dict[str, str] = {}
+    for _ in range(40):
+        flags = {img["original_filename"]: img["color_flag"] for img in _images(admin, gallery)}
+        if flags == expected:
+            break
+        time.sleep(0.5)
+    return flags
+
+
 def test_a_flag_set_offline_stays_with_its_photo(page, admin, frontend_url):
     gallery, _ = _review_gallery(admin, "Flag offline")
     page.goto(f"{frontend_url}/g/{gallery['share_token']}")
@@ -73,13 +88,84 @@ def test_a_flag_set_offline_stays_with_its_photo(page, admin, frontend_url):
     page.get_by_role("dialog", name="shot-1.png").wait_for()
     page.context.set_offline(False)
 
-    flags: dict[str, str] = {}
+    expected = {"shot-0.png": "green", "shot-1.png": "none", "shot-2.png": "none"}
+    assert _stored_flags(admin, gallery, expected) == expected
+
+
+def test_marks_on_a_slow_line_count_at_once_and_guard_the_page(page, admin, frontend_url):
+    gallery, _ = _review_gallery(admin, "Slow line")
+    page.goto(f"{frontend_url}/g/{gallery['share_token']}")
+    on_their_way = []
+    page.route("**/flag", lambda route: on_their_way.append(route))
+    for name in ("shot-0.png", "shot-2.png"):
+        tile = page.locator("div.group", has=page.locator(f"img[alt='{name}']"))
+        tile.hover()
+        tile.get_by_role("button", name="Select", exact=True).click()
+    page.wait_for_function("document.querySelectorAll('div.group [aria-pressed=true]').length === 2")
+    assert len(on_their_way) == 2, "the second photo waited for the answer to the first"
+
+    page.locator("button[aria-label='Select'][aria-pressed]").first.click()  # the filter above the photos
+    page.get_by_role("button", name="Download 2 files").wait_for()
+    assert page.locator("div.group img").count() == 2
+
+    asked = []
+    page.on("dialog", lambda dialog: (asked.append(dialog.type), dialog.dismiss()))
+    page.close(run_before_unload=True)
+    page.wait_for_timeout(500)
+    assert asked == ["beforeunload"] and not page.is_closed()
+
+    for route in on_their_way:
+        route.continue_()
+    expected = {"shot-0.png": "green", "shot-1.png": "none", "shot-2.png": "green"}
+    assert _stored_flags(admin, gallery, expected) == expected
+    with page.expect_event("close"):
+        page.close(run_before_unload=True)
+    assert asked == ["beforeunload"]
+
+
+def test_a_double_click_sets_the_flag_once_and_paging_on_starts_over(page, admin, frontend_url):
+    gallery, _ = _review_gallery(admin, "Double click")
+    page.goto(f"{frontend_url}/g/{gallery['share_token']}")
+    page.locator("img[alt='shot-0.png']").first.click()
+    select = page.get_by_role("dialog", name="shot-0.png").get_by_role("button", name="Select", exact=True)
+    select.dblclick(delay=60)  # a hand's pace: the page shows the first click before the second comes
+    page.wait_for_timeout(700)
+    assert select.get_attribute("aria-pressed") == "true"
+    page.keyboard.press("ArrowRight")
+    for name in ("shot-1.png", "shot-2.png"):
+        page.get_by_role("dialog", name=name).get_by_role("button", name="Select", exact=True).click()
+        page.keyboard.press("ArrowRight")
+    expected = {"shot-0.png": "green", "shot-1.png": "green", "shot-2.png": "green"}
+    assert _stored_flags(admin, gallery, expected) == expected
+
+
+def test_a_comment_that_fails_after_paging_on_can_be_sent_again(page, admin, frontend_url):
+    gallery, ids = _review_gallery(admin, "Failed comment")
+    page.goto(f"{frontend_url}/g/{gallery['share_token']}")
+    page.locator("img[alt='shot-0.png']").first.click()
+    viewer = page.get_by_role("dialog", name="shot-0.png")
+    viewer.get_by_role("button", name="Comments").click()
+    viewer.get_by_placeholder("Your name").fill("Ann")
+    viewer.get_by_placeholder("Add a comment…").fill("Please crop this one")
+    posts = []
+    page.route("**/comments", lambda route: posts.append(route) if route.request.method == "POST" else route.continue_())
+    viewer.get_by_role("button", name="Post").click()
+    viewer.get_by_role("button", name="Next").click()
+    page.get_by_role("dialog", name="shot-1.png").wait_for()
+    posts.pop().fulfill(status=502)
+    page.unroute("**/comments")
+
+    message = page.locator("[data-sonner-toast]", has_text="Please crop this one")
+    message.get_by_role("button", name="Send again").click()
+    comments = {name: [] for name in ids}
     for _ in range(40):
-        flags = {img["original_filename"]: img["color_flag"] for img in _images(admin, gallery)}
-        if set(flags.values()) != {"none"}:
+        for name, image_id in ids.items():
+            found = admin.get(f"/api/galleries/{gallery['id']}/images/{image_id}/comments").json()
+            comments[name] = [(c["author_name"], c["text"]) for c in found]
+        if any(comments.values()):
             break
         time.sleep(0.5)
-    assert flags == {"shot-0.png": "green", "shot-1.png": "none", "shot-2.png": "none"}
+    assert comments == {"shot-0.png": [("Ann", "Please crop this one")], "shot-1.png": [], "shot-2.png": []}
 
 
 def test_an_open_collection_is_what_gets_downloaded(page, admin, frontend_url):

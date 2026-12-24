@@ -5,6 +5,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SortableContext, rectSortingStrategy } from "@dnd-kit/sortable";
+import { useErrorText } from "@/hooks/useErrorText";
 import { shownMarks, useImageMarks } from "@/hooks/useImageMarks";
 import { api } from "@/lib/api";
 import type { ImageResponse, LayoutType } from "@/lib/types";
@@ -55,6 +56,7 @@ export function AdminImageGrid({
   selectionMode, isSelected, onToggleSelect, onRangeSelect,
 }: Props) {
   const t = useTranslations("admin.imageGrid");
+  const errorText = useErrorText();
   const qc = useQueryClient();
 
   // Instance-wide setting; when off, tiles stick to the thumb rendition (no srcset).
@@ -75,7 +77,7 @@ export function AdminImageGrid({
       onRefetch();
       toast.success(t("deleted"));
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   const onDelete = (img: ImageResponse) => {

@@ -164,6 +164,16 @@ def review_active(gallery: Gallery) -> bool:
     return gallery.mode == "collaboration" or gallery.client_mode_switch_enabled
 
 
+def require_review_active(gallery: Gallery) -> None:
+    """Refuse a client's mark, like or comment on a gallery that isn't open for review."""
+    if not review_active(gallery):
+        raise CodedHTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="review_disabled",
+            detail="Gallery is not in collaboration mode",
+        )
+
+
 def branding_assets_protected(gallery: Gallery) -> bool:
     """Whether a gallery's uploaded header/cover must go through the access-checked
     `/api/public/g/{token}/{header,cover}-image` route instead of the unauthenticated static
@@ -1049,9 +1059,11 @@ def clear_watermark_file(db: Session, gallery_id: str, storage: StorageProvider)
 
 # --- Public ZIP composition ------------------------------------------------------------------------
 
-def _nothing_to_download() -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST, detail="Nothing to download in the current selection"
+def nothing_to_download() -> CodedHTTPException:
+    return CodedHTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        code="nothing_to_download",
+        detail="Nothing to download in the current selection",
     )
 
 
@@ -1064,11 +1076,11 @@ def public_zip_selection(
     if image_ids is not None:
         shown = {img.id for img in image_repo.get_by_gallery(db, gallery.id, only_approved=True)}
         if not image_ids & shown:
-            raise _nothing_to_download()
+            raise nothing_to_download()
         return ZipSelection(gallery.id, image_ids=frozenset(image_ids & shown))
     _entries, total = public_zip_entries(db, gallery, sub_tokens)
     if total == 0:
-        raise _nothing_to_download()
+        raise nothing_to_download()
     children = downloadable_children(db, gallery, sub_tokens)
     return ZipSelection(gallery.id, sub_tokens=frozenset(c.share_token for c in children))
 
@@ -1086,7 +1098,7 @@ def public_zip_members(db: Session, gallery: Gallery, selection: ZipSelection) -
         entries, _total = public_zip_entries(db, gallery, set(selection.sub_tokens))
         members = collect_members(db, entries, only_approved=True)
     if not members:
-        raise _nothing_to_download()
+        raise nothing_to_download()
     return members
 
 

@@ -37,6 +37,20 @@ from app.utils import attachment_disposition
 router = APIRouter(prefix="/api/public", tags=["public"])
 
 
+def _downloads_disabled() -> CodedHTTPException:
+    return CodedHTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        code="downloads_disabled",
+        detail="Downloads are disabled for this gallery",
+    )
+
+
+def _voting_disabled() -> CodedHTTPException:
+    return CodedHTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST, code="voting_disabled", detail="Team voting not enabled"
+    )
+
+
 def _has_access(gallery, access: GalleryAccess | None) -> bool:
     """A password-protected gallery needs a token for *this* gallery issued against its *current*
     password (changing the password invalidates outstanding tokens)."""
@@ -186,7 +200,11 @@ def _require_collections(gallery):
     # container carries the toggle, so review_active (Review mode, or the client mode switch) is the
     # gate that actually decides whether clients may write here.
     if not gallery.sets_enabled or not gallery_service.review_active(gallery):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Collections are not enabled for this gallery")
+        raise CodedHTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            code="collections_disabled",
+            detail="Collections are not enabled for this gallery",
+        )
 
 
 @router.get("/g/{share_token}/collections", response_model=list[CollectionResponse])
@@ -457,7 +475,7 @@ def get_public_original(
     if not image or image.gallery_id != gallery.id or image.moderation_status != "approved":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
     if not image.is_video and not gallery_service.originals_downloadable(gallery):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Downloads are disabled for this gallery")
+        raise _downloads_disabled()
 
     src_path = os.path.join(app_settings.upload_dir, gallery.id, "original", image.stored_filename)
     if not os.path.exists(src_path):
@@ -539,7 +557,7 @@ def get_votes(
     gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
     if not gallery.enable_team_voting:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Team voting not enabled")
+        raise _voting_disabled()
     return vote_repo.get_votes_for_reviewer(db, gallery.id, reviewer)
 
 
@@ -561,7 +579,7 @@ def set_vote(
     # must be on (`color_flags_enabled` is the generic per-gallery ratings gate in every mode).
     if not gallery.enable_team_voting or not gallery.color_flags_enabled \
             or not gallery_service.review_active(gallery):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Team voting not enabled")
+        raise _voting_disabled()
 
     image = image_repo.get_by_id(db, image_id)
     if not image or image.gallery_id != gallery.id or image.moderation_status != "approved":
@@ -598,8 +616,7 @@ def add_comment(
     gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, gallery_id_from_token)
 
-    if not gallery_service.review_active(gallery):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Gallery is not in collaboration mode")
+    gallery_service.require_review_active(gallery)
     if not gallery.comments_enabled:
         raise CodedHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -638,8 +655,7 @@ def public_delete_comment(
     _require_gallery_access(gallery, gallery_id_from_token)
     # Same gates as creating a comment: every client write goes through review_active, so a gallery
     # switched to Showcase (or with comments turned off) is read-only for comments too.
-    if not gallery_service.review_active(gallery):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Gallery is not in collaboration mode")
+    gallery_service.require_review_active(gallery)
     if not gallery.comments_enabled:
         raise CodedHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -655,7 +671,7 @@ def _downloadable_gallery(db: Session, share_token: str, access: GalleryAccess |
     gallery = gallery_service.resolve_public_gallery(db, share_token)
     _require_gallery_access(gallery, access)
     if not gallery_service.originals_downloadable(gallery):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Downloads are disabled for this gallery")
+        raise _downloads_disabled()
     return gallery
 
 

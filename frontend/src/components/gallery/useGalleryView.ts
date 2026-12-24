@@ -16,6 +16,7 @@ import { compareCaptureDate, hasCaptureDate } from "@/lib/image-sort";
 import { useErrorText } from "@/hooks/useErrorText";
 import { useGalleryZip } from "@/hooks/useGalleryZip";
 import { useGalleryRealtime } from "@/hooks/useGalleryRealtime";
+import { shownMarks, usePendingMarks } from "@/hooks/useImageMarks";
 import { useImageSelection } from "@/hooks/useImageSelection";
 import { useLightboxStore } from "@/store/lightbox";
 import { useReviewerStore } from "@/store/reviewer";
@@ -220,17 +221,19 @@ export function useGalleryView(
     [votes],
   );
 
-  // In team voting the displayed flag is the reviewer's vote, otherwise the stored image flag.
+  // In team voting the displayed flag is the reviewer's vote, otherwise the photo's shared one. Marks
+  // still on their way count like on the tiles: "mark ten, filter, download" has to have all ten.
+  const pendingMarks = usePendingMarks();
   const flagOf = useMemo(
     () => (img: ImageResponse): ColorFlag =>
-      teamVoting ? ((votesByImageId[img.id] as ColorFlag) ?? "none") : img.color_flag,
-    [teamVoting, votesByImageId],
+      teamVoting ? ((votesByImageId[img.id] as ColorFlag) ?? "none") : shownMarks(img, pendingMarks).flag,
+    [teamVoting, votesByImageId, pendingMarks],
   );
   // Star-mode parallel to flagOf: per-reviewer star under team voting, else the shared image rating.
   const ratingOf = useMemo(
     () => (img: ImageResponse): number =>
-      teamVoting ? (voteRatingByImageId[img.id] ?? 0) : img.rating,
-    [teamVoting, voteRatingByImageId],
+      teamVoting ? (voteRatingByImageId[img.id] ?? 0) : shownMarks(img, pendingMarks).rating,
+    [teamVoting, voteRatingByImageId, pendingMarks],
   );
 
   // "Capture Date" sort is only offered when at least one photo carries EXIF capture metadata;
@@ -302,7 +305,7 @@ export function useGalleryView(
   const patchVote = useCallback(
     (imageId: string, patch: Partial<Pick<Vote, "color_flag" | "rating">>) => {
       const key = ["public-votes", shareToken, reviewerName];
-      const prev = qc.getQueryData<Vote[]>(key);
+      const before = qc.getQueryData<Vote[]>(key)?.find((v) => v.image_id === imageId);
       qc.setQueryData<Vote[]>(key, (cur = []) => {
         const existing = cur.find((v) => v.image_id === imageId);
         if (existing) return cur.map((v) => (v.image_id === imageId ? { ...v, ...patch } : v));
@@ -320,7 +323,15 @@ export function useGalleryView(
           } as Vote,
         ];
       });
-      return () => qc.setQueryData(key, prev);
+      // Takes back this photo only: other votes may have come in since.
+      return () => {
+        qc.setQueryData<Vote[]>(key, (cur = []) =>
+          before
+            ? cur.map((v) => (v.image_id === imageId ? before : v))
+            : cur.filter((v) => v.image_id !== imageId),
+        );
+        qc.invalidateQueries({ queryKey: key }); // it may have arrived after all
+      };
     },
     [qc, shareToken, reviewerName, gallery.id],
   );
