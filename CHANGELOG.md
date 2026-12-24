@@ -80,6 +80,8 @@ galleries deleted earlier into the trash; their disk space is freed after 30 day
   closing the dialog was lost.
 - Two photos could share a position after deleting and uploading, which made their order random.
 - A gallery whose first photo had failed showed no cover.
+- Opening a gallery waited for a media disk that was asleep, before anything was on screen. Only the
+  photos need it now.
 - A backup failed when a photo was deleted meanwhile, and was reported as failed after 10 minutes
   although it was still being made.
 - 16-bit greyscale PNG and TIFF files got white previews.

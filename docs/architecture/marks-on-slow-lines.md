@@ -42,7 +42,7 @@ Flags and stars, in the grid and the lightbox, for clients and the photographer:
   that is confirmed by the time it arrives, so rows confirmed meanwhile are kept.
 - **Marks of others don't restart a running load** (`createRefetchGuard`). It finishes, and one more
   follows. With a restart for each of them the list never arrived while others were busy: at a round
-  trip of 1.2 s and a mark every 0.7 s, theirs appeared 22 seconds after the last one, now after 3.
+  trip of 1.2 s and a mark every 0.7 s, theirs appeared 15 seconds after the last one, now after 3.
 
 Two quick clicks on a flag set and clear it, which looks like a lost mark. `isDoubleClick` drops the
 second one. The lightbox has the same buttons for every photo, so its store says when the viewer has
