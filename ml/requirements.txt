@@ -1,9 +1,9 @@
 # ContactSheet ML sidecar — CPU-only ONNX inference. No PyTorch (that's the whole point: it keeps
 # the image small enough to ship as an optional add-on).
-fastapi==0.165.0
-uvicorn[standard]==0.55.0
-onnxruntime==1.31.1
-huggingface_hub==2.3.0
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
+onnxruntime==1.32.0
+huggingface_hub==2.8.0
 Pillow==13.0.0
 numpy==2.5.5
 # No `transformers`: 5.x image processors hard-require PyTorch/Torchvision (which would defeat the
@@ -12,4 +12,4 @@ numpy==2.5.5
 # tokenisation straight from the repo's tokenizer.json via this Rust library (which is what
 # transformers wrapped anyway). Verified bit-identical on both paths. `sentencepiece` went with it:
 # the ONNX repos ship tokenizer.json, never a spiece.model.
-tokenizers==0.23.3
+tokenizers==1.0.0
