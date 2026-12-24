@@ -36,25 +36,35 @@ galleries deleted earlier into the trash; their disk space is freed after 30 day
 - **The search field of the gallery overview finds sub-galleries,** on every level, and says which
   folder they are in.
 - **"Try again"** on photos whose previews failed (`POST /api/images/{id}/reprocess`).
+- **Nothing a client picks or writes gets lost unnoticed.** Flags and stars are saved even if the page
+  is closed right after. While something hasn't arrived yet, the page asks before it closes, and says
+  so after a few seconds. A comment or drawn note that failed can be sent again, also from the next
+  photo.
 - With a filter on, the sidebar says how many of the selected photos it hides.
 - Delete dialogs say when the disk space is freed.
 
 ### Changed
 
 - **An expiry date includes the chosen day,** in the photographer's own time zone. "Expires on the
-  31st" used to lock the gallery in the first hour of the 31st.
+  31st" used to lock the gallery in the first hour of the 31st. Dates that are already set are moved to
+  the end of their day.
 - **An upload is all or nothing per request.** If the server refuses a file, nothing of that request
   is stored and the answer names the file (`rejected`), so trying again can't create duplicates. The
   web upload leaves the refused files out, sends the rest and says which ones are missing and why.
 - **Moving, renaming and deleting a selection** take the photos on screen, also when dragging.
+- **A photo whose file is missing on the server can't be moved or copied** (409 `original_missing`). It
+  used to arrive broken in the other gallery.
 
 ### Fixed
 
 - Downloading a filter or collection of more than about 200 photos failed.
 - With a collection open, the main download button took the whole gallery.
 - A flag, star or drawing made while the connection was down could end up on another photo.
-- Failed downloads, flags, likes and comments passed without a word. A drawing with more than 1,000
-  points was refused and lost together with its note.
+- Failed downloads, flags, likes and comments passed without a word, or with one in English. A drawing
+  with more than 1,000 points was refused and lost together with its note.
+- A double click on a flag, star or like set it and cleared it again.
+- Moving, deleting or approving several photos while the connection was down could hit other photos
+  than the chosen ones.
 - A short outage while opening a gallery read "not available" or "no photos". It now tries again by
   itself and offers a button.
 - Going back to Showcase left the review filter on, with no way to clear it.

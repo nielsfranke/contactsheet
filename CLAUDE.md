@@ -99,6 +99,7 @@ Without it the backend crashes on startup (`OSError: Read-only file system: '/da
 | `app/services/` | Business logic called by routers |
 | `app/storage/local.py` | `LocalStorage` — path-traversal-safe filesystem implementation |
 | `app/storage/image_processing.py` | Pillow-based resize, thumbnail, watermark compositing |
+| `app/storage/files.py` | Write, copy, move single files so that none is ever half there or there twice — use it, not `shutil.move` |
 | `app/storage/trash.py` + `app/tasks/trash_task.py` | Files of deleted photos/galleries: out of the public folders at once, erased after `TRASH_RETENTION_DAYS` |
 | `app/tasks/zip_task.py` | `build_zip()` — runs via FastAPI `BackgroundTasks`; updates `ZipJob` status |
 | `app/zip_selection.py` | What a visitor picked for a ZIP (in-process, 12 h): `POST …/zip/check` → short key → `/zip/stream?selection=` |
@@ -123,7 +124,10 @@ Static files (`/uploads`, `/branding`) are mounted at startup via `app.mount(...
 | `src/lib/gallery-fonts.ts` | Font registry — **next/font calls need literal option objects, no spread** |
 | `src/store/reviewer.ts` | Zustand persist store for team voting reviewer name |
 | `src/store/lightbox.ts` | Zustand store for lightbox open/index/intent state |
-| `src/hooks/useImageMarks.ts` | The one path for shared flags/stars, grid **and** lightbox, admin **and** client: photo id in the variables, ordered, retried, pending marks shown |
+| `src/hooks/useImageMarks.ts` | The one path for shared flags/stars, grid **and** lightbox, admin **and** client: photo id in the variables, one queue per photo, retried, pending marks shown and counted |
+| `src/hooks/useUnsavedGuard.ts` | Asks before closing the page and shows "still saving" while a mutation with a `REVIEW_WRITE` key is pending |
+| `src/hooks/useSendDraft.ts` | Send a comment/note; if it fails after its form is gone, the toast keeps the text and offers "send again" |
+| `src/lib/double-click.ts` | `isDoubleClick` for buttons that toggle (flags, stars, likes) |
 | `src/hooks/useErrorText.ts` | What to tell the viewer about a failed request (`errors.*` by code, else the server's text) |
 | `src/lib/poll-job.ts` | Wait for a ZIP/backup job, however long it takes |
 | `src/hooks/useImageUpload.ts` | Aggregate upload progress; shared hidden `<input>` |
@@ -195,7 +199,7 @@ Migrations live in `backend/alembic/versions/`. Always create a new file — nev
 0051 — overview view switch + folder mosaic: app_settings.overview_layout (grid | compact | list, md+) + overview_mosaic
 0052 — galleries.admin_seen_at ("new client activity" marker)
 0053 — ix_images_live covering index (tree image counts + auto covers)
-0054 — trash + resumable rendering: files_trashed_at on galleries/images, images.processing_attempts
+0054 — trash + resumable rendering: files_trashed_at on galleries/images, images.processing_attempts; expiry dates stored as midnight UTC → end of that day
 ```
 
 ## Feature invariants
@@ -216,7 +220,7 @@ Key non-obvious constraints — full details in `docs/architecture/`.
 ### Gallery settings modal & autosave
 - Look & behaviour controls save **immediately** (toggles/selects on change, text/date fields on blur) via `useGallerySettingsAutosave`. No Save button.
 - PATCHes are **serialized** via React Query mutation `scope` (per gallery / for app settings): parallel requests could commit out of order and persist an older value than the UI shows. The optimistic `onMutate` still applies instantly.
-- The expiry field is a **day** in the browser's time zone, stored as the end of that day (`lib/local-day.ts`); an untouched field keeps the stored moment.
+- The expiry field is a **day** in the browser's time zone, stored as the end of that day (`lib/local-day.ts`); an untouched field keeps the stored moment. Showing a date with `useFormatter` needs `timeZone: localZone()`, next-intl uses the *server's* zone otherwise.
 - Two things are **not** autosaved — they stay as explicit actions: the `apply_to_subgalleries` cascade footer button, and the gallery password ("Set" button).
 
 ### Gallery mode presets & sub-gallery creation
@@ -230,7 +234,9 @@ Key non-obvious constraints — full details in `docs/architecture/`.
 - `galleries.client_mode_switch_enabled` (Showcase-only opt-in) lets clients flip the gallery into the Review experience themselves. **Enabling it opens the review write endpoints server-side** — the single gate is `gallery_service.review_active(gallery)` (Review mode *or* switch on); the client toggle is pure view state (`store/review-switch.ts`, sessionStorage, keyed per visible subtree so it survives sub-gallery navigation). With the switch on, the settings modal shows the Review tab for Showcase galleries too. See `docs/architecture/client-review-mode-switch.md`.
 
 ### Deleted files (trash)
-- Soft delete hides the *row*; nginx serves `/uploads` and `/branding` without asking anyone, so the **files have to move**: `trash_task.submit_sweep()` after every committed delete takes them into `uploads/.trash/{day}-{random}/` (404 in nginx and in the dev mounts). Work list = `deleted_at` set and `files_trashed_at` empty, so a missed sweep is made up for at startup and hourly. Erased after `TRASH_RETENTION_DAYS` (30; 0 = at once). A replaced photo's old file is erased directly.
+- Soft delete hides the *row*; nginx serves `/uploads` and `/branding` without asking anyone, so the **files have to move**: `trash_task.submit_sweep()` after every committed delete takes them into `uploads/.trash/{day}-{random}/` (404 in nginx and in the dev mounts). Work list = `deleted_at` set and `files_trashed_at` empty, so a missed sweep is made up for hourly. Erased after `TRASH_RETENTION_DAYS` (30; 0 = at once). A replaced photo's old file is erased directly.
+- A **full sweep** (startup, after a restore, daily) trusts no mark: it looks at every deleted row again (disk not mounted, restored files), and puts files of photos that are live again back in place **before** anything is erased.
+- **Files and rows move together.** Moving/copying photos between galleries takes files from the trash if need be, refuses a photo whose original is missing (409 `original_missing`) and runs inside `trash.in_transit(...)`. Never "move it if it exists".
 - Anything that takes media away from the public has to be checked at the **file URL**, not just at the API. See `docs/architecture/deleted-files-trash.md`.
 
 ### Processing (renditions)
@@ -302,7 +308,7 @@ Key non-obvious constraints — full details in `docs/architecture/`.
 ### i18n
 - `next-intl` in "without i18n routing" mode — no locale prefix in URLs.
 - `en.json` is the source of truth. Validate catalog changes before committing: `cd frontend && node scripts/validate-i18n.mjs`
-- Backend stays English. Client-visible backend errors carry a stable `code` via `CodedHTTPException`; the frontend maps `code → errors.*` in `getErrorCode`.
+- Backend stays English. Client-visible backend errors carry a stable `code` via `CodedHTTPException`; the frontend maps `code → errors.*` in `getErrorCode`. A new code needs its text in both catalogs (`tests/test_error_codes.py` checks that); show failures with `useErrorText`, not `err.message`.
 - Adding a locale: register in `frontend/src/i18n/locales.ts`.
 
 ### Notifications
@@ -322,7 +328,8 @@ Key non-obvious constraints — full details in `docs/architecture/`.
 - **Color flags** (`color_flags_enabled`) — one shared flag per photo, anyone overwrites it.
 - **Likes** (`likes_enabled`) — per-reviewer, one like per person (`image_likes` table).
 - **Team voting** (`enable_team_voting`) — per-reviewer flags in `image_votes`. Depends on Color flags (nested/disabled without it). With team voting on, likes are hidden.
-- **A write carries its photo in the mutation's variables**, never "the current photo" from a closure: React Query runs a waiting mutation with the options of the *latest* render, so a flag set offline would land on whatever photo is open later. Shared flags/stars go through `useImageMarks`. Try such changes offline.
+- **A write carries its photo in the mutation's variables**, never "the current photo" or "the selection" from a closure: React Query runs a waiting mutation with the options of the *latest* render, so a flag set offline would land on whatever photo is open later. Shared flags/stars go through `useImageMarks`: one queue per photo (one for all loses marks on slow lines), pending marks count for filter and download.
+- New client writes: `mutationKey: [REVIEW_WRITE, …]` so that closing the page asks, text through `useSendDraft`, toggles through `isDoubleClick`, links that start a download with the `download` attribute (else that question comes up). Try such changes offline **and** at 1–2 s round trip, paging quickly. See `docs/architecture/marks-on-slow-lines.md`.
 - **Every client write is gated by `gallery_service.review_active`** — flags, ratings, likes, comments, *and* per-reviewer votes and public collections. The feature toggles cascade to sub-galleries while `mode` doesn't, so a toggle alone must never open an endpoint on a Showcase child.
 
 ### Rating style: flags, stars, or both (`app_settings.rating_mode`)

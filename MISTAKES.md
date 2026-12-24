@@ -3,6 +3,38 @@
 Log of what broke and why. The agent appends entries here (newest first) when it
 breaks something or is corrected. Repeat entries graduate into hard rules in CLAUDE.md.
 
+## 2026-12-24 — The guards for marks lost marks themselves (caught before release)
+
+**What happened.** Two fixes for lost flags lost some of their own. One queue kept all marks in order,
+but on a slow line eight quick flags took 20 seconds to save, and those still waiting were gone with
+the closed tab. Then the guard against double clicks took "flag, next photo, flag" for one: of 150
+photos marked at a quick pace, one flag was stored.
+
+**Root cause.** Both were tried on a fast local server at the pace of a script that waits for every
+answer. The queue was as wide as the page instead of as wide as the problem (order matters per photo).
+The guard recognised a click by its button, and in the lightbox that is the same one for every photo.
+
+**Prevention.** Try writes at 1 to 2 seconds round trip, quickly one after the other, and close the
+page right after; then compare *every* photo with what was picked. In the lightbox the photo tells two
+actions apart, never the element.
+
+## 2026-12-24 — The new trash could lose live photos (caught before release)
+
+**What happened.** The first version of the trash moved a photo's files "if they exist". Take photos
+out of a gallery that is being deleted, and their files were already in the trash: the rows moved
+without them, the photos were broken, and 30 days later the originals would have been erased. An older
+copy of the database, put back by hand, would have ended the same way. In a folder the app may not
+write to, `shutil.move` left another copy with every attempt.
+
+**Root cause.** "Not there" was taken for "nothing to do". It was harmless as long as nothing else moved
+files around; the trash changed that. And a mark in the database ("files are gone") was believed
+although only the disk knows.
+
+**Prevention.** Code that moves a file together with a row says what happens when the file is missing:
+look in the trash, otherwise refuse. Before anything is erased for good, check once more that nobody
+live owns it. Test with the other side deleted in the middle, a read-only folder and an unmounted disk
+(`tests/test_trash.py`).
+
 ## 2026-12-24 — Deleted photos were still reachable by their file address
 
 **What happened.** A photo or gallery deleted in the admin was gone from every page and every API
