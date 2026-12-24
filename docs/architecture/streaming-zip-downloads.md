@@ -17,6 +17,24 @@ pending-moderation excluded, downloads-disabled 403, download notification fires
 download of a 17-image gallery returned `Content-Length` matching the byte count exactly, a valid
 all-STORED archive; frontend lint/tsc/vitest/build green.
 
+**Changed 2026-12-24:**
+
+- **The selection no longer sits in the URL.** nginx refuses URLs past 8 KB, which is about 200 photo
+  ids. The client now sends it with the pre-flight, `POST …/zip/check` with `{images?, subs?}`, gets
+  back a short key and opens `…/zip/stream?selection=<key>&token=<jwt>`. The key is only a memory aid
+  (`app/zip_selection.py`, in-process, 12 h): the stream runs every access check again and resolves
+  the ids against the gallery. A key that is gone, because the backend was restarted or the 12 h are
+  over, answers 410 `zip_selection_expired`. `?images=` and `?subs=` still work for short selections.
+- **A running download holds no database connection.** Since FastAPI 0.118 a `yield` dependency ends
+  after the response has been sent, so every download on a slow line kept one of the pool's 60
+  connections; enough of them blocked the whole instance. `get_db` now ends before the response
+  starts (see [db-connection-pool-under-bulk-upload.md](db-connection-pool-under-bulk-upload.md)).
+- **No cap on downloads per visitor.** With nothing scarce held any more there is no need for the
+  semaphore considered below, and a cap per IP would hit the guests of one event, who share the
+  venue's Wi-Fi and so one address. The rate limit (60 per minute) stays.
+- **A photo deleted while a ZIP is streaming** is read from the trash, because the announced
+  `Content-Length` has to be met.
+
 ## What already shipped (the prerequisite)
 
 `zip_task.py` now zips with **`ZIP_STORED`** (constant `_ZIP_COMPRESSION`), not `ZIP_DEFLATED`.
@@ -125,7 +143,9 @@ intent; tying it to completion would miss aborted-but-mostly-finished transfers.
   through the open parent. The stream re-runs every gate per request.
 - **A worker is held for the transfer duration** (bounded by client bandwidth). Guard with a small
   concurrency **semaphore** on streaming downloads (return 503/“try again” when saturated) plus the
-  existing rate limit, so a few slow clients can't exhaust the threadpool on a low-end box.
+  existing rate limit, so a few slow clients can't exhaust the threadpool on a low-end box. *(Not
+  built: a thread is only busy while it reads the next chunk, not while a slow client takes its
+  time. What did run out were database connections, see above.)*
 - **No `ZipJob` row / cleanup** for streamed downloads — one less thing to purge, but also no
   server-side record that a build happened (the activity log still captures the download).
 

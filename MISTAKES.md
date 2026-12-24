@@ -3,6 +3,72 @@
 Log of what broke and why. The agent appends entries here (newest first) when it
 breaks something or is corrected. Repeat entries graduate into hard rules in CLAUDE.md.
 
+## 2026-12-24 — Deleted photos were still reachable by their file address
+
+**What happened.** A photo or gallery deleted in the admin was gone from every page and every API
+answer, but its files, the original included, could still be opened by anyone who had kept their
+direct URL. Since the first release. The delete dialog promised the opposite.
+
+**Root cause.** Deleting only sets `deleted_at`, and the repositories leave such rows out. nginx
+serves `/uploads` and `/branding` from disk and never asks the repositories. The rule "soft delete
+on Gallery and Image" was written for the database, nobody followed it through to the files.
+
+**Prevention.** Whatever takes something away from the public (delete, expire, lock, un-share) has
+to be checked at the *file URL*, not just at the API: fetch the static address before and after.
+`tests/test_trash.py` does that for deleting.
+
+## 2026-12-24 — Slow downloads used up all database connections
+
+**What happened.** Every running ZIP, video or original download kept a database connection until
+the last byte was sent. About 60 slow ones, one shared link at an event with many guests, and all
+other requests failed after 30 seconds.
+
+**Root cause.** The code never changed, the framework did. Before 0.118 FastAPI ended a dependency
+with `yield` *before* sending the response, since then *after* it. The update went 0.115 → 0.138 in
+one step in June; nothing in the suite looks at how long a session lives.
+
+**Prevention.** Read the release notes for changed lifecycles when a framework update skips many
+versions, not just for removed names. What the app relies on needs a test of its own:
+`tests/test_downloads.py` counts connections while bodies go out.
+
+## 2026-12-24 — A flag set offline was stored on the next photo
+
+**What happened.** A client flags a photo in the lightbox, the connection drops for a moment, the
+client pages on: once it is back, the flag was saved on whichever photo was open by then. Stars and
+drawings, too. Nobody notices, the client's selection is just wrong.
+
+**Root cause.** The mutation functions read "the current photo" from the component. React Query hands
+a waiting mutation the options of the *latest* render, so a paused or repeated call runs with a
+newer closure than the one that was clicked.
+
+**Prevention.** Everything a mutation needs travels in its variables: `mutate({ imageId, … })`, never
+a `mutationFn` that looks at the current index, id or token. Try such writes offline
+(`e2e/test_photo_choices.py`), a fast local server hides this.
+
+## 2026-12-24 — A restart gave up on every photo being processed
+
+**What happened.** Photos whose previews weren't finished when the backend stopped were marked as
+failed at the next start and never tried again, although the originals were complete. Any deploy
+during an upload could do that.
+
+**Root cause.** A clean-up for rows stuck in `pending` for ever took "not finished" for "broken".
+
+**Prevention.** Unfinished background work is resumed at startup, with a counter against work that
+takes the process down. Marking it as failed is only right where resuming makes no sense (ZIP and
+backup jobs, whose user is gone).
+
+## 2026-12-24 — nginx was pinned to a branch without security fixes
+
+**What happened.** `nginx:1.27-alpine` had not been updated upstream for a year and a half, and
+nobody noticed.
+
+**Root cause.** The pin was meant to keep surprises out. But odd minor versions of nginx are the
+*mainline* branch, which ends the day the next one starts. And Dependabot was set up for Dockerfiles,
+not for the image in `docker-compose.yml`.
+
+**Prevention.** Pin nginx to an even minor (stable). When adding an image, a lockfile or an action,
+check that `.github/dependabot.yml` covers the file it is named in.
+
 ## 2026-11-16 — Lightbox rating badge painted under the photo
 
 **What happened.** While refreshing the documentation screenshots, Niels spotted that the flag dot

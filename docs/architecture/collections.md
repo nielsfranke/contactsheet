@@ -59,7 +59,8 @@ Migration `0018`. Two tables (collections hard-delete; the soft-delete rule is G
     creator-restricted (noted, not secured).
 - **Download** — no new ZIP work: the cover/members feed the existing
   `createFilteredZip(image_ids)` on `/api/galleries/{id}/export/zip` (admin) and the public
-  `/api/public/g/{token}/zip/stream?images=…`.
+  `/api/public/g/{token}/zip/check` + `/zip/stream?selection=…`. While a collection is open, the main
+  download button takes its photos, too: what is downloaded is what is on screen.
 
 ## Frontend
 

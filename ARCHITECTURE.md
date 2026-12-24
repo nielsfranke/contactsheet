@@ -75,7 +75,7 @@
 | API prefix | All backend routes under `/api/` | Clean nginx split: `/api/*` → FastAPI, `/*` → Next.js |
 | Auth storage | httpOnly cookie (JWT) | Prevents XSS token theft; works seamlessly with Next.js server components |
 | File serving | nginx directly serves `/data/uploads` | Offloads static file I/O from Python; nginx handles byte-range, caching |
-| Soft delete | `deleted_at` on Gallery + Image | Matches spec; nothing truly deleted |
+| Soft delete | `deleted_at` on Gallery + Image | Rows stay; the files leave the public folders at once and are erased after `TRASH_RETENTION_DAYS` ([trash](docs/architecture/deleted-files-trash.md)) |
 | PKs | UUIDv4, never exposed as integers | Matches spec; share_token is a separate UUID field |
 
 ---
@@ -344,6 +344,8 @@ CREATE INDEX ix_images_sort_order ON images(gallery_id, sort_order);
 ### Soft Delete Behavior
 
 All queries in repositories MUST append `WHERE deleted_at IS NULL` unless explicitly querying deleted items. This is enforced by the repository layer — services never write raw queries.
+
+The rows alone don't hide the files, which nginx serves without asking the backend. A background sweep moves them into `uploads/.trash` (not served) and stamps `files_trashed_at`; see [docs/architecture/deleted-files-trash.md](docs/architecture/deleted-files-trash.md).
 
 ### Notes on SQLite Types
 

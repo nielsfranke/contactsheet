@@ -71,6 +71,9 @@ noted, not solved here.
      aggregate progress indicator (toast or inline bar).
   3. on success, invalidate the `["public-images", shareToken]` query so the new photos appear;
      toast the count.
+  4. a file the server refuses (wrong type, too big) doesn't hold up the others: the answer names it
+     (`rejected`), the client leaves it out, sends the rest again and says which file is missing and
+     why (`lib/upload-refused.ts`, since 2026-12-24, same for the admin upload).
 - **Admin surface** — `AdminImageGrid` tiles show a small "↑ {uploaded_by}" badge when
   `uploaded_by` is set, so the photographer can spot client contributions. (Filtering by uploader
   is a follow-up.)

@@ -1,7 +1,8 @@
 # Access control & media serving
 
 Status: **implemented** — security model consolidated 2026-06-17 (upload-pipeline / ZIP / public
-endpoint review).
+endpoint review), extended 2026-12-24 (deleted files, versioned proxy URLs, watermark failures,
+interrupted processing).
 
 The gallery access model and where its boundaries are. Read this before changing anything in
 `routers/public.py`, `services/image_service.py`, `tasks/image_processing.py`, or the `/uploads`
@@ -42,15 +43,37 @@ Protection rests on `gallery_id` + `stored_filename` being unguessable UUIDv4s. 
   could derive the sibling `…/original/{stored_filename}` path and pull the full-res, un-watermarked
   original. So `_image_to_response` routes thumb/small/medium through the access-checked Python proxy
   (`/api/public/g/{token}/images/{id}/{variant}`, which serves by `image.id`, never the stored name)
-  whenever the gallery is **watermarked OR has downloads disabled** (`proxy_variants`). Watermarked
-  *and* downloads-enabled non-watermarked galleries with the original intentionally public keep the
+  whenever `gallery_service.variants_protected` says so: the gallery is **watermarked, has downloads
+  disabled, is password-protected or expires**. Galleries whose originals are public anyway keep the
   fast direct static URLs.
+- **Proxied URLs carry a version** (`?v=…`, `gallery_service.proxy_media_url`): the address of a
+  photo stays the same when its file is replaced or the watermark changes, so without it a browser
+  would go on showing the old picture out of its cache. Build them only there, and take them from the
+  serializer in the frontend instead of putting them together by hand.
+- **A watermark that can't be applied stops the picture**, it doesn't fall off: with a missing or
+  broken watermark file the proxy answers 503 `watermark_unavailable` (never cached) instead of
+  handing out the clean photo.
+- **Deleted files leave the static folders** and wait in the trash until they are erased, see
+  [deleted-files-trash.md](deleted-files-trash.md).
 - **Video originals are always exposed** (`video_url`) — video can't be watermarked and the original
   *is* the only playable file. A downloads-disabled gallery therefore can't hide video originals;
   this is inherent to the no-transcode design.
 
 ## Upload pipeline hardening
 
+- **All or nothing** — an upload request is checked file by file before anything is stored. If one
+  is refused, none of them is, and the answer names them:
+  `{"detail", "code", "rejected": [{"index", "file", "code"}]}`. Trying again therefore can't leave
+  duplicates. The web client drops the refused files, sends the rest and says which ones didn't make
+  it.
+- **Interrupted processing carries on** — photos still `pending` when the process stops (every deploy
+  in the middle of an upload) are queued again at startup and after a restore
+  (`image_processing.requeue_pending`). `images.processing_attempts` counts the starts; after 3 that
+  never finished a photo is given up on, so one that takes the process down can't do so for ever. The
+  admin gets a "Try again" button on failed photos (`POST /api/images/{id}/reprocess`).
+- **A result only counts for what was rendered** — a photo can be replaced, moved or deleted while it
+  is being processed. `image_repo.finish_processing` records the outcome only if file and gallery are
+  still the same; otherwise the renditions are dropped.
 - **Decompression-bomb / giant-dimension guard** — `process_image` rejects on the header-declared
   pixel area (`settings.max_image_pixels`, default **250 MP**, env `MAX_IMAGE_PIXELS`) *before*
   allocating any bitmap, and `Image.MAX_IMAGE_PIXELS` is pinned as a second layer. Over-limit files

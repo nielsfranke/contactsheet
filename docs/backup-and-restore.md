@@ -24,7 +24,9 @@ containing:
 - your **media** — uploaded originals and generated previews (Full backups);
 - **branding** assets and **watermark** images.
 
-It does **not** include the regenerable ZIP-export scratch folder.
+It does **not** include the regenerable ZIP-export scratch folder, nor photos you have deleted
+(their files wait in a trash folder for up to 30 days, see
+[Deleted files](architecture/deleted-files-trash.md)).
 
 ### ⚠️ A backup contains your credentials and security keys
 

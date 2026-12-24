@@ -13,6 +13,15 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 > is `python -m app.restore <archive>`. Encryption and scheduled backups remain
 > deferred (see Decisions). Migration `0040` adds `backup_jobs`.
 
+> **Changed 2026-12-24:** the walker skips the [trash](deleted-files-trash.md) and half-written temp
+> files, and a file that vanishes while the archive is being written (a photo deleted meanwhile) no
+> longer fails the whole backup. A restore brings files back from the trash if a metadata-only
+> archive revives their photos, and picks up what the restored database had left open (photos not
+> rendered yet, deleted files still in the public folders). It no longer waits for running
+> downloads, those keep the files they have open. The page waits for a backup as long as it takes:
+> the server ends every job one way or the other, a restart included, so the former 10-minute limit
+> only turned big libraries into false alarms.
+
 ## Goal
 
 Give a self-hosted operator a **first-class, in-app way to capture the entire

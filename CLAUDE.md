@@ -83,7 +83,7 @@ Without it the backend crashes on startup (`OSError: Read-only file system: '/da
 | `app/main.py` | FastAPI app, lifespan startup (secret key, auto-setup, DB cleanup) |
 | `app/config.py` | Pydantic settings from env / `.env` |
 | `app/runtime_config.py` | Runtime secret key (set during startup, used by JWT) |
-| `app/database.py` | SQLAlchemy engine (SQLite WAL + foreign keys); `UTCDateTime` type decorator — all model datetimes round-trip tz-aware UTC so the API serializes a `Z`/offset (SQLite reads `DateTime` back naive otherwise → clients misparse as local time) |
+| `app/database.py` | SQLAlchemy engine (SQLite WAL + foreign keys); `UTCDateTime` type decorator — all model datetimes round-trip tz-aware UTC so the API serializes a `Z`/offset (SQLite reads `DateTime` back naive otherwise → clients misparse as local time). `get_db` **ends before the response is sent** (`scope="function"`), so a download holds no connection: never use `db` in a streamed body or `BackgroundTask` |
 | `app/auth/jwt.py` | Create/decode admin + gallery JWTs |
 | `app/auth/dependencies.py` | FastAPI deps: `get_current_admin`, `require_gallery_token` |
 | `app/routers/setup.py` | Setup wizard endpoints |
@@ -99,7 +99,9 @@ Without it the backend crashes on startup (`OSError: Read-only file system: '/da
 | `app/services/` | Business logic called by routers |
 | `app/storage/local.py` | `LocalStorage` — path-traversal-safe filesystem implementation |
 | `app/storage/image_processing.py` | Pillow-based resize, thumbnail, watermark compositing |
+| `app/storage/trash.py` + `app/tasks/trash_task.py` | Files of deleted photos/galleries: out of the public folders at once, erased after `TRASH_RETENTION_DAYS` |
 | `app/tasks/zip_task.py` | `build_zip()` — runs via FastAPI `BackgroundTasks`; updates `ZipJob` status |
+| `app/zip_selection.py` | What a visitor picked for a ZIP (in-process, 12 h): `POST …/zip/check` → short key → `/zip/stream?selection=` |
 
 ZIP export: `POST /api/galleries/{id}/export/zip` → polls `GET /api/zip-jobs/{id}` → download via `GET /api/zip-jobs/{id}/download`.
 
@@ -121,6 +123,9 @@ Static files (`/uploads`, `/branding`) are mounted at startup via `app.mount(...
 | `src/lib/gallery-fonts.ts` | Font registry — **next/font calls need literal option objects, no spread** |
 | `src/store/reviewer.ts` | Zustand persist store for team voting reviewer name |
 | `src/store/lightbox.ts` | Zustand store for lightbox open/index/intent state |
+| `src/hooks/useImageMarks.ts` | The one path for shared flags/stars, grid **and** lightbox, admin **and** client: photo id in the variables, ordered, retried, pending marks shown |
+| `src/hooks/useErrorText.ts` | What to tell the viewer about a failed request (`errors.*` by code, else the server's text) |
+| `src/lib/poll-job.ts` | Wait for a ZIP/backup job, however long it takes |
 | `src/hooks/useImageUpload.ts` | Aggregate upload progress; shared hidden `<input>` |
 | `src/hooks/usePinchZoom.ts` | Touch-lightbox pinch/double-tap zoom — suspends the scroll-snap carousel while zoomed |
 | `src/hooks/useZoomSlider.ts` | Desktop review-lightbox zoom (slider/wheel/drag-pan) — shares the zoom layer + math with `usePinchZoom` |
@@ -190,6 +195,7 @@ Migrations live in `backend/alembic/versions/`. Always create a new file — nev
 0051 — overview view switch + folder mosaic: app_settings.overview_layout (grid | compact | list, md+) + overview_mosaic
 0052 — galleries.admin_seen_at ("new client activity" marker)
 0053 — ix_images_live covering index (tree image counts + auto covers)
+0054 — trash + resumable rendering: files_trashed_at on galleries/images, images.processing_attempts
 ```
 
 ## Feature invariants
@@ -210,6 +216,7 @@ Key non-obvious constraints — full details in `docs/architecture/`.
 ### Gallery settings modal & autosave
 - Look & behaviour controls save **immediately** (toggles/selects on change, text/date fields on blur) via `useGallerySettingsAutosave`. No Save button.
 - PATCHes are **serialized** via React Query mutation `scope` (per gallery / for app settings): parallel requests could commit out of order and persist an older value than the UI shows. The optimistic `onMutate` still applies instantly.
+- The expiry field is a **day** in the browser's time zone, stored as the end of that day (`lib/local-day.ts`); an untouched field keeps the stored moment.
 - Two things are **not** autosaved — they stay as explicit actions: the `apply_to_subgalleries` cascade footer button, and the gallery password ("Set" button).
 
 ### Gallery mode presets & sub-gallery creation
@@ -222,10 +229,21 @@ Key non-obvious constraints — full details in `docs/architecture/`.
 ### Client review-mode switch (Showcase → Review)
 - `galleries.client_mode_switch_enabled` (Showcase-only opt-in) lets clients flip the gallery into the Review experience themselves. **Enabling it opens the review write endpoints server-side** — the single gate is `gallery_service.review_active(gallery)` (Review mode *or* switch on); the client toggle is pure view state (`store/review-switch.ts`, sessionStorage, keyed per visible subtree so it survives sub-gallery navigation). With the switch on, the settings modal shows the Review tab for Showcase galleries too. See `docs/architecture/client-review-mode-switch.md`.
 
+### Deleted files (trash)
+- Soft delete hides the *row*; nginx serves `/uploads` and `/branding` without asking anyone, so the **files have to move**: `trash_task.submit_sweep()` after every committed delete takes them into `uploads/.trash/{day}-{random}/` (404 in nginx and in the dev mounts). Work list = `deleted_at` set and `files_trashed_at` empty, so a missed sweep is made up for at startup and hourly. Erased after `TRASH_RETENTION_DAYS` (30; 0 = at once). A replaced photo's old file is erased directly.
+- Anything that takes media away from the public has to be checked at the **file URL**, not just at the API. See `docs/architecture/deleted-files-trash.md`.
+
+### Processing (renditions)
+- `pending` photos are **resumed** at startup and after a restore (`requeue_pending`), at most 3 starts per photo (`processing_attempts`); `POST /api/images/{id}/reprocess` tries a failed one again.
+- The outcome goes through `image_repo.finish_processing`, which only records it if file and gallery are still the ones that were rendered (the photo may have been replaced, moved or deleted meanwhile).
+
 ### Duplicate-filename upload resolution
 - Uploading a filename that already exists (live) in the target gallery can prompt Replace / Keep both / Skip. The admin UI pre-flights via `POST /api/galleries/{id}/images/check-duplicates`, then sends an optional `duplicate_actions` (`filename → replace|keep_both|skip`) form field on upload.
 - **A filename absent from the map keeps the legacy silent-append** — the backward-compat contract for PAT clients (Lightroom/Capture One), which never send the field.
 - **`replace` overwrites in place**: the existing `Image` row and its **id** are kept (comments/votes/ratings/likes/collection membership/`sort_order` and any `cover_image_id` survive) — this is what makes a gallery **cover follow a re-upload** automatically. Multiple same-name matches → newest is overwritten, older siblings soft-deleted. The **header** is a frozen pixel copy and stays manual. Shared rendition set is `_IMAGE_SUBDIRS` (also used by move/copy). See `docs/architecture/duplicate-filename-upload-resolution.md`.
+
+### Uploads: all or nothing per request
+- Every file is checked before the first one is stored. One refused → nothing stored, `{"detail", "code", "rejected": [{index, file, code}]}`. Both web uploads leave the refused files out, send the rest again and name them (`lib/upload-refused.ts`).
 
 ### Client uploads & moderation
 - `image_service.client_upload_images` enforces `client_upload_enabled` (403) and a per-request cap of 50 files.
@@ -252,6 +270,7 @@ Key non-obvious constraints — full details in `docs/architecture/`.
 ### Protected media (public surface)
 - `gallery_service.variants_protected(gallery)` is the **single gate** deciding whether a public gallery's media is served from the unauthenticated static `/uploads` mount or through the access-checked proxy `/api/public/g/{token}/images/{id}/{thumb|small|medium|original}`. True for: downloads off, watermark active, **password-protected**, or **expiring** (a static URL has no auth and a 30-day nginx cache, so it would outlive the gate). Every public serializer goes through `image_service._public_serializer_kwargs` — don't hand-roll `proxy_variants` in a router.
 - Public endpoints that only need the gallery row (media proxy, flag/rate/like/vote, comments) resolve it with `gallery_service.resolve_public_gallery` (1 query, 404/410). `get_public_gallery` builds the full public payload (~10-15 queries) and is only for `GET /api/public/g/{token}` itself — using it in the media proxy ran it per thumbnail.
+- **Proxied URLs come only from `gallery_service.proxy_media_url`**: they carry a version (`?v=`), because the address of a photo stays the same when its file or the watermark changes. In the frontend take them from the serialized image, never build them.
 - Proxied URLs need the gallery JWT as `?token=` (`withGalleryToken` in the frontend — `<img>`/`<a download>`/`<video>` can't set headers). The `/original` proxy enforces the same rule as the serializer (stills: downloads on + no watermark; video always).
 - **Uploaded header/cover** of a **password-protected or expiring** gallery (`gallery_service.branding_assets_protected`) are served via the access-checked `/api/public/g/{token}/{header,cover}-image` (gallery JWT as `?token=`, 410 once expired), not the static `/branding` mount. Open galleries keep the static URL. Residual, accepted: a static `/uploads`/`/branding` URL handed out *before* a gallery became protected keeps working (unguessable UUID names; an nginx `auth_request` on every media hit was rejected for its cost on NAS hardware).
 - **EXIF/IPTC are gated server-side** (`show_exif` / `show_iptc`) — EXIF carries GPS; the public payload carries `null`, not just a hidden UI.
@@ -259,7 +278,7 @@ Key non-obvious constraints — full details in `docs/architecture/`.
 - A parent's public ZIP only bundles children the viewer could open on their own (`gallery_service.downloadable_children`: no password, `originals_downloadable`, not expired).
 
 ### Watermarks
-- `watermark_service.is_active(ws)` is the single gate — used by the public serializer, the serving proxy and the **og:image** (its photo fallback is composited too; header/cover uploads aren't watermarked anywhere). Composited on the fly for thumb/medium, cached to `{variant}-wm/` keyed on a settings hash. Originals and video are never watermarked.
+- `watermark_service.is_active(ws)` is the single gate — used by the public serializer, the serving proxy and the **og:image** (its photo fallback is composited too; header/cover uploads aren't watermarked anywhere). Composited on the fly for thumb/medium, cached to `{variant}-wm/` keyed on a settings hash. Originals and video are never watermarked. A watermark that can't be applied (file missing/broken) answers 503 `watermark_unavailable`, never the clean photo.
 
 ### Colour management (renditions)
 - Renditions are always written in **sRGB and tagged** with a small embedded sRGB profile (`image_processing._to_srgb` + `_encode_jpeg`). A wide-gamut source (Adobe RGB, ProPhoto, Display-P3) is colour-converted to sRGB via `ImageCms` before encoding — otherwise its pixels, copied through verbatim into an untagged JPEG, render **desaturated** (browsers assume sRGB). Untagged / already-sRGB sources pass through unchanged; any CMS failure falls back to the raw pixels (never crashes). Originals are untouched.
@@ -271,6 +290,7 @@ Key non-obvious constraints — full details in `docs/architecture/`.
 
 ### Drag-and-drop (admin)
 - **One `DndContext`** (`AdminDndProvider`) spans the gallery sidebar, nav tree, and page. It owns all gallery reparenting via `api.galleries.move`. Pages register `{ onDragEnd, renderOverlay }` via `useAdminDndRegister` and only handle image moves/reorder.
+- **Selection:** moving (dialog and drag), renaming and deleting act on the *visible* part of a selection (`useGalleryDetail.selectedImages`) and count only that. Collecting (save as / add to a collection, gallery from selection) takes the *whole* selection on purpose: it is put together across filters.
 
 ### Mobile sidebars
 - Each sidebar is **one `<aside>` element**, not two — the detail page portals into `#gallery-admin-sidebar-slot`, so a second element would break the portal at the breakpoint. Below `md` it becomes an off-canvas drawer via `max-md:` Tailwind classes.
@@ -302,6 +322,7 @@ Key non-obvious constraints — full details in `docs/architecture/`.
 - **Color flags** (`color_flags_enabled`) — one shared flag per photo, anyone overwrites it.
 - **Likes** (`likes_enabled`) — per-reviewer, one like per person (`image_likes` table).
 - **Team voting** (`enable_team_voting`) — per-reviewer flags in `image_votes`. Depends on Color flags (nested/disabled without it). With team voting on, likes are hidden.
+- **A write carries its photo in the mutation's variables**, never "the current photo" from a closure: React Query runs a waiting mutation with the options of the *latest* render, so a flag set offline would land on whatever photo is open later. Shared flags/stars go through `useImageMarks`. Try such changes offline.
 - **Every client write is gated by `gallery_service.review_active`** — flags, ratings, likes, comments, *and* per-reviewer votes and public collections. The feature toggles cascade to sub-galleries while `mode` doesn't, so a toggle alone must never open an endpoint on a Showcase child.
 
 ### Rating style: flags, stars, or both (`app_settings.rating_mode`)
@@ -324,12 +345,14 @@ Key non-obvious constraints — full details in `docs/architecture/`.
 ### ZIP downloads
 - Originals are zipped **`ZIP_STORED`** (no DEFLATE) — they're already-compressed formats, so DEFLATE only burned CPU. Member assembly is shared via `zip_task.collect_members` (member paths unique archive-wide — names and folders, case-insensitive; skips files missing on disk, `only_approved`-aware).
 - The public "download all / selection" streams via `GET /api/public/g/{share_token}/zip/stream` — built on the fly with `zipstream-ng` (sized/STORED → exact `Content-Length`, real browser progress, no temp file, no job/poll). The gallery JWT rides in **`?token=`** (a browser navigation can't set an auth header — see `gallery_id_from_token_value`). The download notification + activity log fire on stream start, skipping the photographer's own (`is_admin`).
+- **Never put a selection into a URL** (nginx refuses more than 8 KB, about 200 ids). The pre-flight `POST …/zip/check` takes it and returns a key (`app/zip_selection.py`); the key grants nothing, the stream checks access and resolves the ids again. Expired → 410 `zip_selection_expired`.
+- What the main button downloads is **what is on screen**: filter *and* open collection.
 - **Public paths pass `only_approved=True`** so pending client uploads never enter a download; the **admin** export (`zip_export.py`) keeps the job/file flow (resume-friendly) and `only_approved=False`. See `docs/architecture/streaming-zip-downloads.md`.
 
 ### Backup & restore
 - **Full-instance** backup/restore (not per-gallery). Backup is an async job like ZIP export (`backup_jobs` table, `tasks/backup_task.py`) → tar under `exports_dir/backups/`; endpoints under `/api/admin/settings/backup…`. Restore is `POST /api/admin/settings/restore` (web) or `python -m app.restore <archive>` (CLI, blessed for large instances).
-- **DB captured via `VACUUM INTO`** (never tar the live WAL `.db`); media copied **before** the DB snapshot, then a **post-snapshot sweep** adds any file that appeared during the walk — media-first alone misses a photo committed after its dir was passed, so the snapshot would reference a missing file. `exports_dir` is never backed up (regenerable). Scopes: `full` (DB + uploads + branding + watermarks) vs `metadata` (no uploads); full can drop renditions.
-- **Forward-only restore gate:** `manifest.json` records `alembic_revision`; restore refuses a backup from a *newer* binary (unknown revision) and runs `alembic upgrade head` on older ones. Manifest also carries `db_sha256` (integrity). Restore swaps files, keeps a `.db.bak` for rollback, reloads the runtime key from restored settings and starts a **fresh random `token_version`** (never the backup's — that would revive tokens revoked since the backup) → forces re-login.
+- **DB captured via `VACUUM INTO`** (never tar the live WAL `.db`); media copied **before** the DB snapshot, then a **post-snapshot sweep** adds any file that appeared during the walk — media-first alone misses a photo committed after its dir was passed, so the snapshot would reference a missing file. The walk leaves out the trash and temp files, and a file that vanishes meanwhile doesn't fail it. `exports_dir` is never backed up (regenerable). Scopes: `full` (DB + uploads + branding + watermarks) vs `metadata` (no uploads); full can drop renditions.
+- **Forward-only restore gate:** `manifest.json` records `alembic_revision`; restore refuses a backup from a *newer* binary (unknown revision) and runs `alembic upgrade head` on older ones. Manifest also carries `db_sha256` (integrity). Restore swaps files, keeps a `.db.bak` for rollback, reloads the runtime key from restored settings and starts a **fresh random `token_version`** (never the backup's — that would revive tokens revoked since the backup) → forces re-login. A metadata-only archive revives photos deleted since it was made: their files come back from the trash (`trash_task.recover_live_files`).
 - **Restore runs on a quiesced instance** (`app/maintenance.py`): `get_db` counts request sessions, the pools/BackgroundTasks/flusher count background work (from *enqueue*), and `restore_service._swap_in` raises `restore_in_progress` (requests → 503 `maintenance` + `Retry-After`, pools refuse, flusher skips), drains, and refuses with 409 `instance_busy` after 30 s. **Check-and-count is atomic** (`maintenance._enter` under the lock that raises the flag — `RestoreInProgress` instead of a racy `is_set()` then count), **only one restore at a time** (`RestoreAlreadyRunning` → 409), and the preview-upgrade thread is counted too. SQLite's WAL is bound to the DB *by file name* — a straggling writer on the old inode would append frames the restored file replays — so the swap is checkpoint → `VACUUM INTO` rollback snapshot → stage + `os.replace`, never an in-place copy.
 - **No encryption / no scheduling yet** — archives are plaintext (they hold the password hash + secret key; the UI warns). Both are documented follow-ups. See `docs/architecture/backup-restore.md`.
 

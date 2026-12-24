@@ -12,6 +12,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+The result of a full review of code and operation. Migration 0054.
+
+**Operators:** please update. `docker-compose.yml` and `nginx.conf` changed, so `git pull` first,
+then `docker compose pull && docker compose up -d`. The first start moves the files of photos and
+galleries deleted earlier into the trash; their disk space is freed after 30 days
+(`TRASH_RETENTION_DAYS` in `.env`, 0 = right away).
+
+### Security
+
+- **Deleted photos can no longer be opened by their file address.** nginx serves the media folders
+  without asking the app, so a deleted photo or gallery stayed within reach of anyone who had kept
+  a direct URL, the original included. Deleting now moves the files out of the public folders and
+  erases them 30 days later.
+- **Slow downloads no longer block the instance.** Every running ZIP kept a database connection
+  until its last byte; about 60 at the same time left none for anybody else.
+- **A watermark that can't be applied** (file missing or broken) no longer lets the clean photo out.
+  The gallery shows no picture until the watermark is back.
+- nginx 1.27 → 1.30. The old branch no longer got security fixes.
+
+### Added
+
+- **The search field of the gallery overview finds sub-galleries,** on every level, and says which
+  folder they are in.
+- **"Try again"** on photos whose previews failed (`POST /api/images/{id}/reprocess`).
+- With a filter on, the sidebar says how many of the selected photos it hides.
+- Delete dialogs say when the disk space is freed.
+
+### Changed
+
+- **An expiry date includes the chosen day,** in the photographer's own time zone. "Expires on the
+  31st" used to lock the gallery in the first hour of the 31st.
+- **An upload is all or nothing per request.** If the server refuses a file, nothing of that request
+  is stored and the answer names the file (`rejected`), so trying again can't create duplicates. The
+  web upload leaves the refused files out, sends the rest and says which ones are missing and why.
+- **Moving, renaming and deleting a selection** take the photos on screen, also when dragging.
+
+### Fixed
+
+- Downloading a filter or collection of more than about 200 photos failed.
+- With a collection open, the main download button took the whole gallery.
+- A flag, star or drawing made while the connection was down could end up on another photo.
+- Failed downloads, flags, likes and comments passed without a word. A drawing with more than 1,000
+  points was refused and lost together with its note.
+- A short outage while opening a gallery read "not available" or "no photos". It now tries again by
+  itself and offers a button.
+- Going back to Showcase left the review filter on, with no way to clear it.
+- After "Replace", clients kept seeing the old photo in galleries with a password, an expiry date, a
+  watermark or without downloads.
+- A restart while photos were being processed left them failed for good. They carry on now, and
+  photos that failed earlier get another try.
+- Replacing a photo that was still being processed could bring the old one back.
+- Reordering a grid sorted in descending order turned the whole order round.
+- Signing out claimed to have worked when the server hadn't answered.
+- Text typed into the notification settings or the watermark field right before an answer or before
+  closing the dialog was lost.
+- Two photos could share a position after deleting and uploading, which made their order random.
+- A gallery whose first photo had failed showed no cover.
+- A backup failed when a photo was deleted meanwhile, and was reported as failed after 10 minutes
+  although it was still being made.
+- 16-bit greyscale PNG and TIFF files got white previews.
+- HEIC and AVIF files named like a video were accepted as one.
+- The annotation badge disappeared when the photo was flagged.
+
 ## [1.14.3] - 2026-12-17
 
 Performance release. Migration 0053 (adds an index, runs in seconds).

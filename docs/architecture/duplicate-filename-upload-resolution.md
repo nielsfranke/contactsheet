@@ -115,7 +115,10 @@ delete-then-create. This is deliberate and is what makes the feature genuinely u
   iptc_data`, update `file_size/mime_type`, reset `embedding_status`; **delete the old rendition
   files** (`{gallery_id}/{original,thumb,small,medium}/{old_stored}` — reuse the fix-A
   `_IMAGE_SUBDIRS` set); enqueue `submit_image_processing`. The move-race hardening from fix A means
-  the worker resolves the gallery from the live row, so this is safe.
+  the worker resolves the gallery from the live row, so this is safe. If the *old* file was still
+  being rendered, its result is dropped (`image_repo.finish_processing` only records what was made
+  from the file the row points at now). The old file is erased for good, it doesn't go through the
+  [trash](deleted-files-trash.md).
 - A new service primitive `image_service.replace_image(db, image, new_file, storage)` holds this;
   `upload_images` calls it instead of `create` when the action is `replace`.
 

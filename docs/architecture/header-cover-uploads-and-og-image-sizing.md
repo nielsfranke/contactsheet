@@ -119,7 +119,9 @@ at this endpoint instead of the raw header file.
 Why on-the-fly rather than a stored `og.jpg`: it **covers existing oversized headers** (Matthias)
 with **no migration/backfill** and no admin action, and it stays correct automatically when the
 header/cover/cover-photo changes. Cost is one small resize per cold cache entry; the ETag makes
-repeat scrapes a 304.
+repeat scrapes a 304. The rendered picture is kept on disk since 2026-12-24
+(`app/storage/og_cache.py`, one per gallery below `exports_dir`), so a restart or a sleeping media
+disk doesn't keep the scraper waiting. The access check runs on every request regardless.
 
 Password-protected galleries keep today's behaviour (name yes, cover no) — the endpoint 404s/204s
 for them, matching `get_gallery_meta`.

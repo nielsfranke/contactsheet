@@ -105,6 +105,22 @@ per-image upload WS signals server-side, so 100 uploads don't fan out into 100
 independent refetches. Tracked as a follow-up — (1)+(2) already resolve the outage;
 this reduces load headroom. Not required for the fix.
 
+## Follow-up 2026-12-24: downloads held a connection until the last byte
+
+FastAPI 0.118 changed when a dependency with `yield` ends: no longer before the response is sent, but
+after it. With `get_db` as such a dependency every ZIP, video and original kept its connection for as
+long as the visitor's line took. 60 slow downloads, one shared link at an event with many guests is
+enough, and every other request ran into the 30 s timeout.
+
+`get_db` now depends on its session with `Depends(_open_session, scope="function")`: the session ends
+when the endpoint returns, before the first byte goes out. The price is a rule: **nothing may use the
+request's `db` in a streamed body or a `BackgroundTask`**, those open a session of their own.
+`backend/tests/test_downloads.py` checks for every kind of file response that no connection is in use
+while the body goes out.
+
+A side effect for restores: they wait for request sessions and background work, but no longer for
+running downloads. Those keep reading the files they have open.
+
 ## Non-goals / notes
 
 - **Nothing to change in the upload client.** Cullimingo / the plugins upload originals
