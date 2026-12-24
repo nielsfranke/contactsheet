@@ -13,6 +13,7 @@ from app import maintenance
 from app.config import settings
 from app.repositories import image_repo, zip_job_repo
 from app.database import SessionLocal
+from app.storage import trash
 
 logger = logging.getLogger(__name__)
 
@@ -81,22 +82,40 @@ def _unique(name: str, taken: set[str]) -> str:
     return candidate
 
 
+class _DownloadStream(ZipStream):
+    """A ``ZipStream`` that copes with photos being deleted while it runs. Each file is opened only
+    when its turn comes, and by then it may have moved to the trash. The archive's size has long been
+    announced, so leaving the photo out would break the whole download."""
+
+    def _gen_file_entry(self, *, path=None, **entry):
+        if path and not os.path.exists(path):
+            path = trash.locate(path) or path
+        return super()._gen_file_entry(path=path, **entry)
+
+
 def open_zip_stream(members: list[tuple[str, str]]) -> ZipStream:
     """A sized (STORED) ``ZipStream`` over `(src, arcname)` pairs. ``len(...)`` on the result is the
     exact archive byte size — set it as the response Content-Length for a real progress bar."""
-    zs = ZipStream(sized=True)
+    zs = _DownloadStream(sized=True)
     for src, arcname in members:
-        zs.add_path(src, arcname)
+        try:
+            zs.add_path(src, arcname)
+        except FileNotFoundError:  # deleted a moment ago; the size isn't announced yet
+            continue
     return zs
 
 
 def _write_zip(zip_path: str, members: list[tuple[str, str]]) -> int:
-    """Write `members` to an on-disk ZIP. Returns the number of files written."""
+    """Write `members` to an on-disk ZIP. Returns the number of files written. A photo deleted in the
+    meantime is left out."""
     os.makedirs(os.path.dirname(zip_path), exist_ok=True)
     total = 0
     with zipfile.ZipFile(zip_path, "w", _ZIP_COMPRESSION) as zf:
         for src, arcname in members:
-            zf.write(src, arcname=arcname)
+            try:
+                zf.write(src, arcname=arcname)
+            except FileNotFoundError:
+                continue
             total += 1
     return total
 

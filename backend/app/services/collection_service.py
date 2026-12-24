@@ -30,12 +30,14 @@ def _authorize(collection: Collection, actor: str | None, is_admin: bool) -> Non
 def _thumb_url(
     gallery_id: str, image: Image, storage: StorageProvider, public_gallery=None
 ) -> str | None:
-    if image.processing_status != "done":
+    if image.processing_status != "done" or image.is_video:
         return None
     # Public callers pass the gallery so a protected one (watermark / downloads off) serves its
     # cover through the access-checked proxy instead of leaking the static rendition URL.
     if public_gallery is not None and gallery_service.variants_protected(public_gallery):
-        return f"/api/public/g/{public_gallery.share_token}/images/{image.id}/thumb"
+        return gallery_service.proxy_media_url(
+            public_gallery.share_token, image.id, image.stored_filename, "thumb"
+        )
     return storage.get_url(f"{gallery_id}/thumb/{image.stored_filename}")
 
 

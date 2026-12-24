@@ -4,10 +4,11 @@
 """Public gallery access: password gate, expiration, moderation hiding, collaboration gating."""
 
 import io
+import os
 import zipfile
 from datetime import datetime, timedelta, timezone
 
-from .helpers import make_gallery, add_image, png_bytes
+from .helpers import make_gallery, add_image, path_of, png_bytes
 
 
 def _upload(admin_client, gallery_id, name="p.png"):
@@ -109,9 +110,10 @@ def test_meta_image_url_points_to_og_endpoint(admin_client):
 
 
 def test_meta_image_url_none_without_preview_source(admin_client):
-    # A gallery with only a DB-inserted image (no rendition on disk) has no controlled preview.
+    # Nothing to show yet: the only photo has no renditions, and a video has none ever.
     g = make_gallery(admin_client, "Bare", mode="presentation")
-    add_image(g["id"])
+    add_image(g["id"], status="pending")
+    add_image(g["id"], is_video=True)
     from fastapi.testclient import TestClient
     from app.main import app
     pub = TestClient(app)
@@ -161,6 +163,69 @@ def test_og_image_etag_conditional_304(admin_client):
     assert etag
     r2 = pub.get(f"/api/public/g/{g['share_token']}/og-image", headers={"If-None-Match": etag})
     assert r2.status_code == 304
+
+
+def _uploads_out_of_reach(monkeypatch):
+    """Fail the test on any access to the media volume."""
+    import builtins
+    from app.config import settings as cfg
+
+    def guard(real):
+        def checked(path, *args, **kwargs):
+            assert not str(path).startswith(cfg.upload_dir), f"touched the media disk: {path}"
+            return real(path, *args, **kwargs)
+        return checked
+
+    for name in ("exists", "isfile", "getmtime", "getsize"):
+        monkeypatch.setattr(f"os.path.{name}", guard(getattr(os.path, name)))
+    for name in ("stat", "scandir", "listdir"):
+        monkeypatch.setattr(f"os.{name}", guard(getattr(os, name)))
+    monkeypatch.setattr(builtins, "open", guard(open))
+
+
+def test_link_preview_does_not_wake_the_media_disk(admin_client, monkeypatch):
+    """The gallery page waits for /meta before it sends anything, and the photos may be on a disk
+    that needs ten seconds to spin up. Only the very first preview image has to read one."""
+    g = make_gallery(admin_client, "Wedding")
+    _upload(admin_client, g["id"])
+    pub = _pub()
+    url = f"/api/public/g/{g['share_token']}/og-image"
+    first = pub.get(url)
+    assert first.status_code == 200
+    with monkeypatch.context() as m:
+        _uploads_out_of_reach(m)
+        assert pub.get(f"/api/public/g/{g['share_token']}/meta").json()["image_url"].endswith(url)
+        again = pub.get(url)
+        assert again.status_code == 200 and again.content == first.content
+        etag = first.headers["etag"]
+        assert pub.get(url, headers={"If-None-Match": etag}).status_code == 304
+
+
+def test_link_preview_follows_the_gallery(admin_client):
+    """Its cache on disk must not outlive what it was made from."""
+    g = make_gallery(admin_client, "Wedding")
+    first = _upload(admin_client, g["id"], "a.png").json()[0]["id"]
+    pub = _pub()
+    url = f"/api/public/g/{g['share_token']}/og-image"
+    from_photo = pub.get(url)
+    _set_header(admin_client, g["id"])
+    from_header = pub.get(url)
+    assert from_header.headers["etag"] != from_photo.headers["etag"]
+    assert from_header.content != from_photo.content
+    admin_client.delete(f"/api/galleries/{g['id']}/header-image")
+    assert pub.get(url).content == from_photo.content
+    admin_client.delete(f"/api/images/{first}")
+    assert pub.get(url).status_code == 404
+    from app.config import settings as cfg
+    assert len(os.listdir(os.path.join(cfg.exports_dir, ".og-cache", g["id"]))) == 1  # one per gallery
+    admin_client.delete(f"/api/galleries/{g['id']}")
+    assert not os.path.exists(os.path.join(cfg.exports_dir, ".og-cache", g["id"]))
+
+
+def test_og_image_404_when_the_photo_is_gone_from_disk(admin_client):
+    g = make_gallery(admin_client, "Lost")
+    add_image(g["id"])  # a row without files
+    assert _pub().get(f"/api/public/g/{g['share_token']}/og-image").status_code == 404
 
 
 def test_og_image_404_for_password_and_unknown(admin_client):
@@ -498,7 +563,7 @@ def test_variant_proxy_accepts_query_token(admin_client):
     assert thumb_url.startswith("/api/public/")
 
     assert pub.get(thumb_url).status_code == 401
-    assert pub.get(f"{thumb_url}?token={token}").status_code == 200
+    assert pub.get(f"{thumb_url}&token={token}").status_code == 200
 
 
 def test_expired_children_hidden_from_public_nav(admin_client):
@@ -564,11 +629,11 @@ def test_password_gallery_media_goes_through_access_checked_proxy(admin_client):
 
     [img] = pub.get(f"/api/public/g/{g['share_token']}/images", headers={"Authorization": f"Bearer {tok}"}).json()
     proxy = f"/api/public/g/{g['share_token']}/images/{img_id}"
-    assert img["thumb_url"] == f"{proxy}/thumb"
-    assert img["small_url"] == f"{proxy}/small"
-    assert img["medium_url"] == f"{proxy}/medium"
+    assert path_of(img["thumb_url"]) == f"{proxy}/thumb"
+    assert path_of(img["small_url"]) == f"{proxy}/small"
+    assert path_of(img["medium_url"]) == f"{proxy}/medium"
     # Downloads are on, so the original is offered — but through the proxy, never the static path.
-    assert img["original_url"] == f"{proxy}/original"
+    assert path_of(img["original_url"]) == f"{proxy}/original"
     assert "/uploads/" not in str(img)
 
     # The proxy re-checks the gallery token on every fetch (`?token=` — <img>/<a> can't set headers).
@@ -582,7 +647,8 @@ def test_password_gallery_media_goes_through_access_checked_proxy(admin_client):
     assert "private" in r.headers["cache-control"]
     # The gallery's cover follows the same rule.
     hdr = {"Authorization": f"Bearer {tok}"}
-    assert pub.get(f"/api/public/g/{g['share_token']}", headers=hdr).json()["cover_image_url"] == f"{proxy}/thumb"
+    cover_url = pub.get(f"/api/public/g/{g['share_token']}", headers=hdr).json()["cover_image_url"]
+    assert path_of(cover_url) == f"{proxy}/thumb"
 
 
 def test_original_proxy_respects_download_gate(admin_client):
@@ -605,7 +671,7 @@ def test_expiring_gallery_media_goes_through_proxy(admin_client):
     pub = _pub()
     [img] = pub.get(f"/api/public/g/{g['share_token']}/images").json()
     proxy = f"/api/public/g/{g['share_token']}/images/{img_id}"
-    assert img["thumb_url"] == f"{proxy}/thumb" and img["original_url"] == f"{proxy}/original"
+    assert path_of(img["thumb_url"]) == f"{proxy}/thumb" and path_of(img["original_url"]) == f"{proxy}/original"
     assert pub.get(f"{proxy}/thumb").status_code == 200
     past = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
     admin_client.patch(f"/api/galleries/{g['id']}", json={"expires_at": past})

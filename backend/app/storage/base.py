@@ -4,6 +4,16 @@
 from abc import ABC, abstractmethod
 from typing import BinaryIO
 
+# On-disk rendition tiers keyed under `{gallery_id}/{subdir}/{stored_filename}`: the source original
+# plus the three previews the worker generates (see tasks/image_processing.preview_targets). Any code
+# that relocates a photo's files (move/copy between galleries, the trash) must walk this full set:
+# dropping one (historically `small`) orphans it in the source gallery while its URL is rebuilt from
+# the new gallery id, giving a 404 preview. Single source of truth so the call sites can't drift.
+IMAGE_SUBDIRS = ("original", "thumb", "small", "medium")
+
+# Files being written into the media folders carry this suffix until they are complete and renamed.
+TEMP_SUFFIX = ".tmp"
+
 
 class StorageProvider(ABC):
     @abstractmethod

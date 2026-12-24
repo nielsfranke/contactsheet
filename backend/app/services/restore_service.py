@@ -273,6 +273,12 @@ def _swap_in_quiesced(extract_dir: str) -> None:
             if os.path.isdir(src):
                 _replace_dir_contents(getattr(settings, attr), src)
 
+        # A metadata-only backup revives photos deleted since it was made. Their files are still
+        # here, in the trash: bring them back before the first request asks for them.
+        from app.tasks import trash_task
+
+        trash_task.recover_live_files()
+
 
 def _regenerate_previews(blocking: bool) -> None:
     """Rebuild renditions the backup omitted (``include_renditions=False``) or that are
@@ -285,6 +291,20 @@ def _regenerate_previews(blocking: bool) -> None:
         regenerate_missing_previews()
     else:
         upgrade_previews_async()
+
+
+def _resume_open_work(blocking: bool) -> None:
+    """Pick up what the restored database left unfinished, as a start of the app would: files of
+    deleted photos that are back in the public folders, and photos uploaded but not rendered yet
+    (those only on the web path; the CLI has no worker pool, the next start of the app does them)."""
+    from app.tasks import trash_task
+    from app.tasks.image_processing import requeue_pending
+
+    if blocking:
+        trash_task.sweep()
+    else:
+        trash_task.submit_sweep()
+        requeue_pending()
 
 
 def restore(archive_path: str, *, password: str | None, verify_admin: bool) -> dict:
@@ -307,6 +327,7 @@ def restore(archive_path: str, *, password: str | None, verify_admin: bool) -> d
         _validate(manifest, extract_dir)
         _swap_in(extract_dir, manifest)
 
+    _resume_open_work(blocking=not verify_admin)
     # Rebuild any missing renditions from the restored originals (see _regenerate_previews).
     _regenerate_previews(blocking=not verify_admin)
 

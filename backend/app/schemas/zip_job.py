@@ -19,6 +19,20 @@ class ZipJobCreate(BaseModel):
     image_ids: list[str] = Field(default_factory=list, max_length=10_000)
 
 
+class PublicZipRequest(BaseModel):
+    """What a visitor wants in their ZIP: exactly these `images` (a filtered or hand-picked
+    selection) or, without them, the whole gallery plus the sub-galleries in `subs` (share tokens)."""
+
+    images: list[str] | None = Field(default=None, max_length=50_000)
+    subs: list[str] = Field(default_factory=list, max_length=1_000)
+
+
+class PublicZipSelection(BaseModel):
+    """Key of the remembered selection, to be passed on as `/zip/stream?selection=…`."""
+
+    selection: str
+
+
 class ZipJobResponse(BaseModel):
     model_config = {"from_attributes": True}
 

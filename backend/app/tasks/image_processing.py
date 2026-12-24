@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import os
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 from PIL import IptcImagePlugin
@@ -15,6 +16,7 @@ from PIL.ExifTags import IFD, TAGS
 from app import maintenance
 from app.config import settings
 from app.storage import format_detect, psd_composite, psd_thumbnail
+from app.storage.base import TEMP_SUFFIX
 
 logger = logging.getLogger(__name__)
 
@@ -210,8 +212,27 @@ def _auto_rotate(img: PilImage.Image) -> PilImage.Image:
         return img
 
 
+def _to_8bit_gray(img: PilImage.Image) -> PilImage.Image:
+    """Scale a greyscale image with more than 8 bits per pixel (16-bit PNG/TIFF scans, 32-bit float
+    TIFF) down to 8 bits. Pillow's own ``convert`` doesn't scale, it clips: every pixel above 255 of
+    65535, so practically the whole photo, turns white."""
+    if img.mode == "F":
+        lo, hi = 0.0, 1.0  # floating-point images hold 0..1 by convention
+    else:
+        img = img.convert("I")  # I;16, I;16B, … → one mode `point` can scale
+        lo, hi = 0.0, 65535.0
+    smallest, largest = img.getextrema()
+    if largest > hi:  # a full-range 32-bit file, or floats that don't follow the convention
+        lo, hi = min(0.0, float(smallest)), float(largest)
+    scale = 255.0 / (hi - lo)
+    # `point` with a linear function is the only one Pillow offers for these modes. L clips to 0..255.
+    return img.point(lambda v: v * scale + (0.5 - lo * scale)).convert("L")
+
+
 def _flatten_to_rgb(img: PilImage.Image) -> PilImage.Image:
     """Return an RGB copy, compositing any alpha onto white (JPEG has no alpha channel)."""
+    if img.mode in ("I", "F") or img.mode.startswith("I;16"):
+        return _to_8bit_gray(img).convert("RGB")
     copy = img.copy()
     if copy.mode in ("RGBA", "P", "LA"):
         bg = PilImage.new("RGB", copy.size, (255, 255, 255))
@@ -267,8 +288,9 @@ def _save_resized(
     os.makedirs(os.path.dirname(dest_path), exist_ok=True)
     # Write-then-rename: preview_upgrade rewrites renditions that are *already being served*, and
     # nginx would otherwise hand a browser the truncated file mid-write (or a crash would leave a
-    # corrupt one behind until the next sync happens to notice).
-    tmp_path = f"{dest_path}.{os.getpid()}.tmp"
+    # corrupt one behind until the next sync happens to notice). The name is unique: a retry can
+    # render the same photo while an earlier attempt is still at it.
+    tmp_path = f"{dest_path}.{uuid.uuid4().hex}{TEMP_SUFFIX}"
     try:
         with open(tmp_path, "wb") as f:
             f.write(_encode_jpeg(_flatten_to_rgb(img), max_px, quality))
@@ -291,27 +313,84 @@ def submit_image_processing(image_id: str, gallery_id: str, stored_filename: str
     maintenance.submit(_executor, process_image, image_id, gallery_id, stored_filename)
 
 
+# Rendering a photo is started at most this often without finishing. A restart in the middle of a
+# batch is normal (every deploy); a photo that keeps taking the process down is not.
+MAX_PROCESSING_ATTEMPTS = 3
+
+
+def requeue_pending() -> int:
+    """Pick up photos whose renditions were still outstanding when the process stopped. Runs at
+    startup and after a restore; the originals are complete, only the previews are missing. Returns
+    how many were queued."""
+    from app.database import SessionLocal
+    from app.repositories import image_repo
+
+    db = SessionLocal()
+    try:
+        given_up = image_repo.fail_exhausted_pending(db, MAX_PROCESSING_ATTEMPTS)
+        rows = image_repo.pending_for_processing(db)
+    finally:
+        db.close()
+    if given_up:
+        logger.warning(
+            "Gave up on %d photo(s): rendering was started %d times and never finished",
+            given_up, MAX_PROCESSING_ATTEMPTS,
+        )
+    for row in rows:
+        submit_image_processing(row.id, row.gallery_id, row.stored_filename)
+    if rows:
+        logger.info("Resuming the renditions of %d photo(s)", len(rows))
+    return len(rows)
+
+
+def _discard_renditions(gallery_id: str, stored_filename: str) -> None:
+    """Remove renditions that belong to no live photo any more."""
+    for variant in preview_targets(True):
+        try:
+            os.remove(os.path.join(settings.upload_dir, gallery_id, variant, stored_filename))
+        except OSError:
+            pass
+
+
 def process_image(image_id: str, gallery_id: str, stored_filename: str) -> None:
     """Worker task: generate thumb + small + medium renditions, then update the DB record.
 
-    ``gallery_id`` is the enqueue-time gallery, but the photo may be moved to another gallery
-    between upload and this task running (or while it runs). On-disk paths embed the gallery id, so
-    we resolve it from the *live* DB record instead of trusting the argument — otherwise a move
-    would leave the renditions in the old gallery dir while the row points at the new one (404
-    previews). The argument is kept only as a fallback if the row vanished (deleted mid-flight).
+    The arguments describe the photo at enqueue time. By the time this runs, or while it does, it
+    may have been moved to another gallery, replaced by a new file or deleted. So the gallery comes
+    from the *live* record (on-disk paths embed it), and the result is only recorded when the photo
+    still is what was rendered (`image_repo.finish_processing`). Otherwise the renditions are
+    removed again, and a photo that moved in the last moment is rendered once more at its new place.
     """
     from app.database import SessionLocal
     from app.repositories import gallery_repo, image_repo, settings_repo
 
     db = SessionLocal()
+
+    def finish(status: str, **result) -> bool:
+        """Record the outcome; False when it no longer applies (see the docstring)."""
+        if image_repo.finish_processing(
+            db, image_id, gallery_id=gallery_id, stored_filename=stored_filename, status=status, **result
+        ):
+            return True
+        _discard_renditions(gallery_id, stored_filename)
+        current = image_repo.get_by_id(db, image_id)
+        if current is not None and current.stored_filename == stored_filename and current.gallery_id != gallery_id:
+            submit_image_processing(image_id, current.gallery_id, stored_filename)
+        else:
+            logger.info("Dropped the renditions of %s: replaced or deleted meanwhile", image_id)
+        return False
+
     try:
+        image = image_repo.get_by_id(db, image_id)
+        if image is None or image.stored_filename != stored_filename:
+            return  # deleted or replaced while it was queued
         # Videos have no Pillow pipeline; nothing to render. (Upload normally skips
         # enqueuing this, but guard anyway so a stray call can't crash on a video.)
-        image = image_repo.get_by_id(db, image_id)
-        if image is not None and image.is_video:
+        if image.is_video:
             return
-        if image is not None:
-            gallery_id = image.gallery_id
+        gallery_id = image.gallery_id
+        uploaded_by = image.uploaded_by
+        image_repo.begin_processing(db, image_id)
         original_path = os.path.join(settings.upload_dir, gallery_id, "original", stored_filename)
 
         targets = preview_targets(settings_repo.get(db).high_res_previews)
@@ -332,10 +411,8 @@ def process_image(image_id: str, gallery_id: str, stored_filename: str) -> None:
             # as a download-only asset with no renditions ("no_preview").
             data = psd_thumbnail.extract_thumbnail(original_path)
             if data is None:
-                image_repo.update_processing_result(
-                    db, image_id, width=None, height=None,
-                    exif_data=None, iptc_data=None, status="no_preview",
-                )
+                if not finish("no_preview", width=None, height=None, exif_data=None, iptc_data=None):
+                    return
                 image_repo.set_embedding_status(db, image_id, "skipped")
                 from app.realtime import publish as realtime_publish
                 realtime_publish(gallery_id, "image", image_id=image_id)
@@ -352,7 +429,7 @@ def process_image(image_id: str, gallery_id: str, stored_filename: str) -> None:
         # Client (public) uploads get the stricter ceiling since that path is attacker-reachable —
         # unless the gallery opted into large client files (high-res originals, e.g. 60 MP).
         max_pixels = settings.max_image_pixels
-        if image is not None and image.uploaded_by:
+        if uploaded_by:
             gallery = gallery_repo.get_by_id(db, gallery_id)
             if not (gallery and gallery.client_upload_large_files):
                 max_pixels = min(max_pixels, settings.client_upload_max_pixels)
@@ -377,27 +454,22 @@ def process_image(image_id: str, gallery_id: str, stored_filename: str) -> None:
         img = _to_srgb(img, icc_profile)
         width, height = img.size
 
-        # Re-read the gallery id just before writing: decode/resize above can take seconds on a
-        # large RAW, and a move committed in that window would otherwise steer the renditions into
-        # the old gallery dir. (move_image relocates whatever renditions already exist; anything not
-        # yet written lands here in the current gallery.)
-        if image is not None:
-            db.refresh(image)
-            gallery_id = image.gallery_id
+        # Look again just before writing: decode/resize above can take seconds on a large RAW, and a
+        # move committed in that window would otherwise steer the renditions into the old gallery dir.
+        # (move_image relocates whatever renditions already exist; anything not yet written lands
+        # here in the current gallery.) What happens from here on, `finish` catches.
+        db.expire_all()
+        image = image_repo.get_by_id(db, image_id)
+        if image is None or image.stored_filename != stored_filename:
+            return
+        gallery_id = image.gallery_id
 
         for variant, (max_px, quality) in targets.items():
             variant_path = os.path.join(settings.upload_dir, gallery_id, variant, stored_filename)
             _save_resized(img, max_px, variant_path, quality=quality)
 
-        image_repo.update_processing_result(
-            db,
-            image_id,
-            width=width,
-            height=height,
-            exif_data=exif_json,
-            iptc_data=iptc_json,
-            status="done",
-        )
+        if not finish("done", width=width, height=height, exif_data=exif_json, iptc_data=iptc_json):
+            return
         # Live-update any open gallery view now that thumb/medium exist (esp. client uploads).
         from app.realtime import publish as realtime_publish
         realtime_publish(gallery_id, "image", image_id=image_id)
@@ -416,7 +488,7 @@ def process_image(image_id: str, gallery_id: str, stored_filename: str) -> None:
         # first, or the status write raises too and the row is stranded in "pending".
         try:
             db.rollback()
-            image_repo.set_processing_error(db, image_id)
+            image_repo.set_processing_error(db, image_id, stored_filename)
         except Exception:
             logger.exception("Could not record processing error for image %s", image_id)
     finally:

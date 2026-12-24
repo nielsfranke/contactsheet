@@ -9,7 +9,8 @@ new file then replays. ``engine.dispose()`` only closes *idle* pooled connection
 swap every session opened by a request or a background worker must be gone and no new one may
 start. This module counts them:
 
-- ``request_session()`` wraps the ``get_db`` dependency (every API request);
+- ``request_session()`` wraps the ``get_db`` dependency (every API request, until its endpoint
+  returns; a response body still being sent only reads media files and isn't counted);
 - ``background_work()`` / ``submit()`` / ``tracked`` wrap the worker pools, the ZIP/backup
   ``BackgroundTasks`` and the notification flusher tick — counted from *enqueue*, not from start,
   so a queued-but-not-yet-running rendition job is not mistaken for idle;

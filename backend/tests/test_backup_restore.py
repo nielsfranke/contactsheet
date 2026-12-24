@@ -16,6 +16,7 @@ import os
 import sqlite3
 import tarfile
 import tempfile
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -23,10 +24,12 @@ from fastapi.testclient import TestClient
 from app import maintenance, migrations
 from app.backup_format import DB_MEMBER
 from app.config import settings as cfg
+from app.database import SessionLocal
 from app.main import app
+from app.models.image import Image
 from app.services import restore_service
 from .conftest import ADMIN_PASSWORD
-from .helpers import make_gallery, png_bytes
+from .helpers import files_below, make_gallery, png_bytes, stored_name, upload
 
 BACKUP = "/api/admin/settings/backup"
 RESTORE = "/api/admin/settings/restore"
@@ -638,3 +641,88 @@ def test_backup_includes_media_written_during_the_media_walk(admin_client, monke
         names = tar.getnames()
     assert f"uploads/{g['id']}/original/late.jpg" in names
     assert len(names) == len(set(names)), "a file must not be archived twice"
+
+
+# --- deletions around backup and restore ---------------------------------------------------------
+
+def test_photo_deleted_while_the_backup_runs_does_not_fail_it(admin_client, monkeypatch):
+    """A big library takes hours to pack. One vanished file used to throw all of it away."""
+    from app.tasks import backup_task
+
+    g = make_gallery(admin_client, "G")
+    kept, gone = upload(admin_client, g["id"], "kept.png"), upload(admin_client, g["id"], "gone.png")
+    real_add = backup_task._add_file
+    deleted = []
+
+    def delete_first(tar, path, member):
+        if not deleted:  # after the folder was listed, before any of its files is opened
+            deleted.append(gone)
+            admin_client.delete(f"/api/images/{gone}")
+        return real_add(tar, path, member)
+
+    monkeypatch.setattr(backup_task, "_add_file", delete_first)
+    status = _build_backup(admin_client, "full")
+    members = _members(_download(admin_client, status["id"]))
+    assert f"uploads/{g['id']}/original/{stored_name(kept)}" in members
+    assert not any(stored_name(gone) in name for name in members)
+
+
+def test_backup_leaves_out_trash_and_temp_files(admin_client):
+    g = make_gallery(admin_client, "G")
+    admin_client.delete(f"/api/images/{upload(admin_client, g['id'])}")
+    half_written = os.path.join(cfg.upload_dir, g["id"], "original", "x.jpg.tmp")
+    open(half_written, "wb").close()
+    status = _build_backup(admin_client, "full")
+    with tarfile.open(fileobj=io.BytesIO(_download(admin_client, status["id"]))) as tar:
+        names = tar.getnames()
+    assert not any(".trash" in n or n.endswith(".tmp") for n in names)
+    # The folders are listed even when empty: restore swaps exactly those it finds.
+    assert {"uploads", "branding", "watermarks"} <= set(names)
+
+
+def test_metadata_restore_brings_back_photos_deleted_since(admin_client, monkeypatch):
+    """The rows revive, and their files wait in the trash. Newer deletions must not undo that."""
+    _stamp_revision()
+    g = make_gallery(admin_client, "G")
+    revived, dead = upload(admin_client, g["id"], "revived.png"), upload(admin_client, g["id"], "dead.png")
+    admin_client.delete(f"/api/images/{dead}")
+    archive = _download(admin_client, _build_backup(admin_client, "metadata")["id"])
+    admin_client.delete(f"/api/images/{revived}")
+    assert files_below(os.path.join(cfg.upload_dir, g["id"])) == set()
+
+    monkeypatch.setattr(migrations, "upgrade_to_head", lambda: None)
+    r = _restore_via_api(admin_client, archive, name="backup.tar.gz", ctype="application/gzip")
+    assert r.status_code == 200, r.text
+    _relogin(admin_client)
+    assert [i["id"] for i in admin_client.get(f"/api/galleries/{g['id']}/images").json()] == [revived]
+    name = stored_name(revived)
+    assert files_below(os.path.join(cfg.upload_dir, g["id"])) == {
+        f"{v}/{name}" for v in ("original", "thumb", "small", "medium")
+    }
+
+
+def test_restore_finishes_what_the_backup_left_open(admin_client, monkeypatch):
+    """A backup taken in the middle of an upload holds photos without previews, one from before
+    the trash existed holds deleted photos whose files are in the public folders."""
+    from app.tasks import image_processing
+
+    _stamp_revision()
+    g = make_gallery(admin_client, "G")
+    waiting, dead = upload(admin_client, g["id"], "waiting.png"), upload(admin_client, g["id"], "dead.png")
+    db = SessionLocal()
+    try:
+        db.get(Image, waiting).processing_status = "pending"
+        db.get(Image, dead).deleted_at = datetime.now(timezone.utc)
+        db.commit()
+    finally:
+        db.close()
+    archive = _download(admin_client, _build_backup(admin_client, "full")["id"])
+
+    monkeypatch.setattr(migrations, "upgrade_to_head", lambda: None)
+    monkeypatch.setattr(image_processing, "submit_image_processing", image_processing.process_image)
+    r = _restore_via_api(admin_client, archive)
+    assert r.status_code == 200, r.text
+    _relogin(admin_client)
+    [img] = admin_client.get(f"/api/galleries/{g['id']}/images").json()
+    assert img["id"] == waiting and img["processing_status"] == "done"
+    assert {os.path.basename(p) for p in files_below(os.path.join(cfg.upload_dir, g["id"]))} == {stored_name(waiting)}

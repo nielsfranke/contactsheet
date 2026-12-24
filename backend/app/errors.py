@@ -11,9 +11,14 @@ class CodedHTTPException(HTTPException):
     handful of errors clients actually see (wrong gallery password, gallery expired, upload too
     large / wrong type, client upload disabled), we attach a ``code`` so the frontend can render a
     localized message — falling back to the raw ``detail`` for unknown codes. Serialized to the
-    response body as ``{"detail": ..., "code": ...}`` by the handler in ``app.main``.
+    response body as ``{"detail": ..., "code": ...}`` by the handler in ``app.main``; ``extra`` adds
+    further keys for a client that can act on them (which files of an upload were refused).
     """
 
-    def __init__(self, status_code: int, code: str, detail: str, headers: dict | None = None):
+    def __init__(
+        self, status_code: int, code: str, detail: str,
+        headers: dict | None = None, extra: dict | None = None,
+    ):
         super().__init__(status_code=status_code, detail=detail, headers=headers)
         self.code = code
+        self.extra = extra or {}

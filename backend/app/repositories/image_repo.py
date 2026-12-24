@@ -3,8 +3,8 @@
 
 from datetime import datetime, timezone
 
-from sqlalchemy import func, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import Row, func, or_, select, update
+from sqlalchemy.orm import Session, aliased
 
 from app.models.gallery import Gallery
 from app.models.image import Image
@@ -34,11 +34,32 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+# Manual gallery order. `sort_order` alone isn't enough: older galleries can hold two photos on the
+# same position, and SQLite then returns them in whatever order it likes.
+MANUAL_ORDER = (Image.sort_order, Image.created_at, Image.id)
+
+
+def append_position(gallery_id: str):
+    """SQL expression for the position after the gallery's last photo, for use as a `sort_order`
+    value. Evaluated inside the INSERT/UPDATE, so parallel uploads can't end up on the same one.
+    (The number of photos is no substitute: after a delete it points at a position still in use.)"""
+    other = aliased(Image)
+    return (
+        select(func.coalesce(func.max(other.sort_order), -1) + 1)
+        .where(other.gallery_id == gallery_id, other.deleted_at.is_(None))
+        .scalar_subquery()
+    )
+
+
+def next_position(db: Session, gallery_id: str) -> int:
+    return db.execute(select(append_position(gallery_id))).scalar_one()
+
+
 def get_by_gallery(db: Session, gallery_id: str, only_approved: bool = False) -> list[Image]:
     stmt = select(Image).where(Image.gallery_id == gallery_id, Image.deleted_at.is_(None))
     if only_approved:
         stmt = stmt.where(Image.moderation_status == "approved")
-    return db.execute(stmt.order_by(Image.sort_order)).scalars().all()
+    return db.execute(stmt.order_by(*MANUAL_ORDER)).scalars().all()
 
 
 def count_by_gallery(db: Session, gallery_id: str, only_approved: bool = False) -> int:
@@ -150,6 +171,38 @@ def soft_delete(db: Session, image: Image) -> Image:
     return image
 
 
+def awaiting_trash(db: Session) -> list[Row]:
+    """(id, gallery_id, stored_filename) of deleted photos whose files are still at their public
+    path, grouped by gallery (see tasks/trash_task.py)."""
+    return list(db.execute(
+        select(Image.id, Image.gallery_id, Image.stored_filename)
+        .where(Image.deleted_at.isnot(None), Image.files_trashed_at.is_(None))
+        .order_by(Image.gallery_id)
+    ).all())
+
+
+def mark_files_trashed(db: Session, image_ids: list[str]) -> None:
+    now = _now()
+    for start in range(0, len(image_ids), 500):  # stay below SQLite's bound-variable limit
+        db.execute(
+            update(Image)
+            .where(Image.id.in_(image_ids[start:start + 500]))
+            .values(files_trashed_at=now)
+            .execution_options(synchronize_session=False)
+        )
+    db.commit()
+
+
+def live_stored_files(db: Session) -> set[tuple[str, str]]:
+    """(gallery_id, stored_filename) of every live photo in a live gallery."""
+    rows = db.execute(
+        select(Image.gallery_id, Image.stored_filename)
+        .join(Gallery, Gallery.id == Image.gallery_id)
+        .where(Image.deleted_at.is_(None), Gallery.deleted_at.is_(None))
+    ).all()
+    return {(gallery_id, stored_filename) for gallery_id, stored_filename in rows}
+
+
 def set_sort_orders(db: Session, gallery_id: str, ordered_ids: list[str]) -> None:
     """Bulk-update sort_order for a list of image IDs in the given order."""
     for i, image_id in enumerate(ordered_ids):
@@ -161,35 +214,96 @@ def set_sort_orders(db: Session, gallery_id: str, ordered_ids: list[str]) -> Non
     db.commit()
 
 
-def update_processing_result(
+def begin_processing(db: Session, image_id: str) -> None:
+    """Count a rendering attempt before it starts, so a photo that kills the process is recognised
+    after the restart (see image_processing.requeue_pending)."""
+    db.execute(
+        update(Image)
+        .where(Image.id == image_id)
+        .values(processing_attempts=Image.processing_attempts + 1)
+    )
+    db.commit()
+
+
+def finish_processing(
     db: Session,
     image_id: str,
     *,
+    gallery_id: str,
+    stored_filename: str,
     width: int | None,
     height: int | None,
     exif_data: str | None,
     iptc_data: str | None,
     status: str,
-) -> None:
-    db.execute(
+) -> bool:
+    """Record the outcome of rendering `stored_filename` in `gallery_id`. Returns False, changing
+    nothing, when the photo has been replaced, moved or deleted since: the renditions just written
+    then belong to nobody."""
+    result = db.execute(
         update(Image)
-        .where(Image.id == image_id)
+        .where(
+            Image.id == image_id,
+            Image.gallery_id == gallery_id,
+            Image.stored_filename == stored_filename,
+            Image.deleted_at.is_(None),
+            Image.gallery_id.in_(select(Gallery.id).where(Gallery.deleted_at.is_(None))),
+        )
         .values(
             width=width,
             height=height,
             exif_data=exif_data,
             iptc_data=iptc_data,
             processing_status=status,
+            processing_attempts=0,
         )
+        .execution_options(synchronize_session=False)
     )
     db.commit()
+    return result.rowcount > 0
 
 
-def set_processing_error(db: Session, image_id: str) -> None:
+def set_processing_error(db: Session, image_id: str, stored_filename: str) -> None:
+    """Mark the photo failed, unless it was replaced by another file in the meantime."""
     db.execute(
-        update(Image).where(Image.id == image_id).values(processing_status="error")
+        update(Image)
+        .where(Image.id == image_id, Image.stored_filename == stored_filename)
+        .values(processing_status="error")
     )
     db.commit()
+
+
+def _live_pending():
+    """Photos waiting for renditions that can still get them (not deleted, gallery not deleted)."""
+    return (
+        Image.processing_status == "pending",
+        Image.is_video.is_(False),
+        Image.deleted_at.is_(None),
+        Image.gallery_id.in_(select(Gallery.id).where(Gallery.deleted_at.is_(None))),
+    )
+
+
+def fail_exhausted_pending(db: Session, max_attempts: int) -> int:
+    """Give up on pending photos whose rendering was started `max_attempts` times without ever
+    finishing. Returns how many."""
+    result = db.execute(
+        update(Image)
+        .where(*_live_pending(), Image.processing_attempts >= max_attempts)
+        .values(processing_status="error")
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+    return result.rowcount
+
+
+def pending_for_processing(db: Session) -> list[Row]:
+    """(id, gallery_id, stored_filename) of photos still waiting for renditions. Never-started ones
+    first, so a photo that crashes the process can't hold up the others."""
+    return list(db.execute(
+        select(Image.id, Image.gallery_id, Image.stored_filename)
+        .where(*_live_pending())
+        .order_by(Image.processing_attempts, Image.created_at)
+    ).all())
 
 
 def get_many(db: Session, image_ids: list[str]) -> dict[str, Image]:

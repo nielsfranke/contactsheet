@@ -63,13 +63,18 @@ class Image(Base):
 
     # Processing pipeline status
     processing_status: Mapped[str] = mapped_column(String(10), nullable=False, default="pending")
-    # values: "pending" | "done" | "error"
+    # values: "pending" | "done" | "error" | "no_preview"
+    # How often rendering was started for the current file. A pending photo is picked up again after a
+    # restart; the counter stops one whose decoding takes the whole process down.
+    processing_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     # Semantic-search index status (only acted on when the feature is enabled):
     # "pending" | "indexed" | "skipped" (video / unencodable) | "error".
     embedding_status: Mapped[str] = mapped_column(String(10), nullable=False, default="pending")
 
     deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, index=True)
+    # When the files of the deleted photo were moved to the trash (empty = still to do).
+    files_trashed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=_now)
 
     gallery: Mapped["Gallery"] = relationship("Gallery", back_populates="images")  # noqa: F821

@@ -104,6 +104,8 @@ class Gallery(Base):
     notifications_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, index=True)
+    # When the deleted gallery's folder was moved to the trash (empty = still to do).
+    files_trashed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=_now)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, nullable=False, default=_now, onupdate=_now)
 

@@ -9,6 +9,7 @@ import threading
 from PIL import Image as PilImage
 
 from app.config import settings
+from app.services.watermark_service import CACHED_VARIANTS
 from app.tasks.image_processing import (
     _auto_rotate,
     _open_source,
@@ -128,7 +129,26 @@ def _sync_previews() -> None:
     # Drop watermarked caches built from the old renditions.
     for wm_dir in stale_wm_dirs:
         shutil.rmtree(wm_dir, ignore_errors=True)
+    _drop_unversioned_watermark_caches({row.gallery_id for row in rows})
 
     for variant, count in resized.items():
         if count:
             logger.info("Resized %d %s rendition(s) to %dpx", count, variant, targets[variant][0])
+
+
+def _drop_unversioned_watermark_caches(gallery_ids: set[str]) -> None:
+    """Up to v1.14 a watermarked copy was cached as `{image}_{settings}.jpg`. Its name now carries the
+    version of the photo's file too (`{image}_{version}_{settings}.jpg`), so nothing asks for the old
+    ones any more."""
+    for gallery_id in gallery_ids:
+        for variant in CACHED_VARIANTS:
+            try:
+                entries = list(os.scandir(os.path.join(settings.upload_dir, gallery_id, f"{variant}-wm")))
+            except FileNotFoundError:
+                continue
+            for entry in entries:
+                if entry.name.count("_") == 1:
+                    try:
+                        os.remove(entry.path)
+                    except OSError:
+                        pass

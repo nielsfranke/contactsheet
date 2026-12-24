@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from app.services import gallery_service
 
-from .helpers import add_image, jpeg_bytes, make_gallery
+from .helpers import add_image, jpeg_bytes, make_gallery, path_of
 
 
 def _enable(admin_client):
@@ -150,7 +150,7 @@ def test_hero_medium_url_watermark_routes_through_proxy():
     fake_storage = SimpleNamespace(get_url=lambda p: f"/uploads/{p}")
 
     wm = gallery_service._hero_medium_url(gallery, "img-9", "abc.jpg", True, fake_storage)
-    assert wm == "/api/public/g/tok-1/images/img-9/medium"
+    assert path_of(wm) == "/api/public/g/tok-1/images/img-9/medium"
 
     plain = gallery_service._hero_medium_url(gallery, "img-9", "abc.jpg", False, fake_storage)
     assert plain == "/uploads/gid-1/medium/abc.jpg"
@@ -158,4 +158,4 @@ def test_hero_medium_url_watermark_routes_through_proxy():
     # Any other protection (password / expiry / downloads off) routes through the proxy just the same.
     gallery.password_hash = "x"
     locked = gallery_service._hero_medium_url(gallery, "img-9", "abc.jpg", False, fake_storage)
-    assert locked == "/api/public/g/tok-1/images/img-9/medium"
+    assert path_of(locked) == "/api/public/g/tok-1/images/img-9/medium"

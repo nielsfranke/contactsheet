@@ -83,6 +83,14 @@ def _synchronous_image_processing(monkeypatch):
     monkeypatch.setattr("app.services.image_service.submit_image_processing", process_image)
 
 
+@pytest.fixture(autouse=True)
+def _synchronous_trash_sweep(monkeypatch):
+    """Move the files of deleted photos and galleries to the trash before the request returns.
+    Production does it on a worker right after (tasks/trash_task.py)."""
+    from app.tasks import trash_task
+    monkeypatch.setattr(trash_task, "submit_sweep", trash_task.sweep)
+
+
 @pytest.fixture
 def db():
     session = SessionLocal()
@@ -95,6 +103,19 @@ def db():
 @pytest.fixture
 def client():
     return TestClient(app)
+
+
+@pytest.fixture
+def start_app(monkeypatch):
+    """`with start_app() as client:` runs the real startup and shutdown (mounted media folders,
+    resumed work), which a bare TestClient skips. Leaves out the preview sync thread, which would
+    outlive the test, and puts back the process-wide state the startup sets."""
+    from app.realtime.hub import hub
+
+    monkeypatch.setattr("app.tasks.preview_upgrade.upgrade_previews_async", lambda: None)
+    monkeypatch.setattr(tempfile, "tempdir", tempfile.tempdir)
+    monkeypatch.setattr(hub, "_loop", None)
+    return lambda: TestClient(app)
 
 
 def _complete_setup(client: TestClient) -> None:

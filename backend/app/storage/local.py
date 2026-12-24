@@ -3,9 +3,10 @@
 
 import os
 import shutil
+import uuid
 from typing import BinaryIO
 
-from app.storage.base import StorageProvider
+from app.storage.base import TEMP_SUFFIX, StorageProvider
 
 
 class LocalStorage(StorageProvider):
@@ -23,13 +24,22 @@ class LocalStorage(StorageProvider):
     def save(self, relative_path: str, data: bytes | BinaryIO) -> str:
         full = self._full_path(relative_path)
         os.makedirs(os.path.dirname(full), exist_ok=True)
-        if isinstance(data, bytes):
-            with open(full, "wb") as f:
-                f.write(data)
-        else:
-            with open(full, "wb") as f:
-                while chunk := data.read(1024 * 256):
-                    f.write(chunk)
+        # Write-then-rename: a full disk or a crash leaves no half photo behind, and a backup
+        # walking the folder meanwhile never archives one (it skips TEMP_SUFFIX files).
+        tmp = f"{full}.{uuid.uuid4().hex}{TEMP_SUFFIX}"
+        try:
+            with open(tmp, "wb") as f:
+                if isinstance(data, bytes):
+                    f.write(data)
+                else:
+                    shutil.copyfileobj(data, f, 1024 * 1024)
+            os.replace(tmp, full)
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
         return relative_path
 
     def get_url(self, relative_path: str) -> str:

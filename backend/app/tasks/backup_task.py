@@ -20,6 +20,7 @@ import logging
 import os
 import sqlite3
 import tarfile
+from collections.abc import Iterator
 from datetime import datetime, timezone
 
 from app.backup_format import (
@@ -35,6 +36,8 @@ from app.config import settings
 from app.database import SessionLocal
 from app.migrations import revision_of_db, sqlite_path
 from app.repositories import backup_job_repo
+from app.storage import trash
+from app.storage.base import TEMP_SUFFIX
 from app.version import __version__
 
 logger = logging.getLogger(__name__)
@@ -51,6 +54,31 @@ def _is_rendition(path: str) -> bool:
     return any(
         seg in RENDITION_DIR_NAMES or seg.endswith(RENDITION_DIR_SUFFIX) for seg in parts
     )
+
+
+def _media_files(root: str, arcname: str) -> Iterator[tuple[str, str]]:
+    """`(path, archive member)` of every file below a media dir that belongs into a backup: not the
+    trash (its photos are deleted) and not half-written temp files."""
+    for dirpath, dirs, files in os.walk(root):
+        if dirpath == root and trash.DIR_NAME in dirs:
+            dirs.remove(trash.DIR_NAME)
+        for name in files:
+            if not name.endswith(TEMP_SUFFIX):
+                path = os.path.join(dirpath, name)
+                yield path, os.path.join(arcname, os.path.relpath(path, root)).replace(os.sep, "/")
+
+
+def _add_file(tar: tarfile.TarFile, path: str, member: str) -> bool:
+    """Add one file; False when it vanished since it was listed. A backup of a big library runs for
+    a long time, and a photo deleted meanwhile must not fail it. Size and content come from the same
+    open handle, so the member can't be cut short by whatever happens to the path afterwards."""
+    try:
+        f = open(path, "rb")
+    except FileNotFoundError:
+        return False
+    with f:
+        tar.addfile(tar.gettarinfo(arcname=member, fileobj=f), f)
+    return True
 
 
 def _vacuum_snapshot(dest: str) -> None:
@@ -112,23 +140,27 @@ def build_backup(job_id: str, scope: str, include_renditions: bool) -> None:
         if scope == "metadata":
             include_dirs.pop("upload_dir", None)
 
+        skip_renditions = scope == "full" and not include_renditions
         added: set[str] = set()
 
-        def _filter(info: tarfile.TarInfo) -> tarfile.TarInfo | None:
-            if scope == "full" and not include_renditions and _is_rendition(info.name):
-                return None
-            added.add(info.name)
-            return info
+        def _add_new_media(tar: tarfile.TarFile) -> None:
+            for attr, arcname in include_dirs.items():
+                for path, member in _media_files(getattr(settings, attr), arcname):
+                    if member in added or (skip_renditions and _is_rendition(member)):
+                        continue
+                    if _add_file(tar, path, member):
+                        added.add(member)
 
-        # Build under a `.part` name and publish with os.replace: a failure mid-walk (an image
-        # deleted while tar streams it) must not leave a multi-GB half-archive that nothing purges.
+        # Build under a `.part` name and publish with os.replace: a failure mid-walk (disk full)
+        # must not leave a multi-GB half-archive that nothing purges.
         part_path = archive_path + ".part"
         with tarfile.open(part_path, "w:gz" if gzip else "w") as tar:
-            # Add media before snapshotting the DB.
+            # The dirs themselves, even when empty: restore swaps exactly the ones it finds.
             for attr, arcname in include_dirs.items():
-                root = getattr(settings, attr)
-                if os.path.isdir(root):
-                    tar.add(root, arcname=arcname, filter=_filter)
+                if os.path.isdir(getattr(settings, attr)):
+                    tar.add(getattr(settings, attr), arcname=arcname, recursive=False)
+            # Add media before snapshotting the DB.
+            _add_new_media(tar)
 
             # Snapshot the DB now (after media) and add it + the manifest.
             _vacuum_snapshot(snapshot_path)
@@ -138,18 +170,7 @@ def build_backup(job_id: str, scope: str, include_renditions: bool) -> None:
             # restored as a row with no file. Sweep once more for files that appeared meanwhile;
             # anything committed before the snapshot is on disk by now (files are written before
             # their row). A file added after the snapshot is a harmless orphan on restore.
-            for attr, arcname in include_dirs.items():
-                root = getattr(settings, attr)
-                for dirpath, _dirs, files in os.walk(root):
-                    for name in files:
-                        path = os.path.join(dirpath, name)
-                        member = os.path.join(arcname, os.path.relpath(path, root)).replace(os.sep, "/")
-                        if member in added:
-                            continue
-                        try:
-                            tar.add(path, arcname=member, recursive=False, filter=_filter)
-                        except FileNotFoundError:
-                            pass  # deleted again in the meantime — nothing in the snapshot needs it
+            _add_new_media(tar)
             manifest = {
                 "format_version": FORMAT_VERSION,
                 "app_version": __version__,

@@ -4,7 +4,6 @@
 import logging
 import os
 import secrets
-import shutil
 import tempfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -32,6 +31,16 @@ init_sentry()
 _log = logging.getLogger(__name__)
 
 
+class _MediaFiles(StaticFiles):
+    """The media folders minus everything hidden: `.trash` holds deleted photos (storage/trash.py).
+    Mirrors the rule in nginx.conf, which serves these paths in production."""
+
+    def lookup_path(self, path: str):
+        if any(part.startswith(".") for part in path.split(os.sep)):
+            return "", None
+        return super().lookup_path(path)
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
     os.makedirs(settings.upload_dir, exist_ok=True)
@@ -44,16 +53,14 @@ async def _lifespan(app: FastAPI):
     # backed up). The files are unlinked on close, so nothing accumulates.
     os.makedirs(settings.spool_dir, exist_ok=True)
     tempfile.tempdir = settings.spool_dir
-    app.mount("/uploads", StaticFiles(directory=settings.upload_dir), name="uploads")
-    app.mount("/branding", StaticFiles(directory=settings.branding_dir), name="branding")
+    app.mount("/uploads", _MediaFiles(directory=settings.upload_dir), name="uploads")
+    app.mount("/branding", _MediaFiles(directory=settings.branding_dir), name="branding")
 
     from app.auth.password import hash_password
     from app.database import SessionLocal
-    from app.models.gallery import Gallery
-    from app.models.image import Image
     from app.repositories import settings_repo, zip_job_repo
     from app.runtime_config import set_secret_key, set_token_version
-    from sqlalchemy import select as sa_select, update as sa_update
+    from sqlalchemy import update as sa_update
 
     db = SessionLocal()
     try:
@@ -83,15 +90,6 @@ async def _lifespan(app: FastAPI):
             )
             _log.info("Auto-completed setup from environment credentials")
 
-        result = db.execute(
-            sa_update(Image)
-            .where(Image.processing_status == "pending")
-            .values(processing_status="error")
-        )
-        db.commit()
-        if result.rowcount:
-            _log.warning("Marked %d stuck-pending image(s) as error on startup", result.rowcount)
-
         # ZIP jobs run as in-process BackgroundTasks; a restart mid-build leaves them
         # un-terminal forever and the client polls indefinitely. Fail them on boot.
         from app.models.zip_job import ZipJob
@@ -115,19 +113,6 @@ async def _lifespan(app: FastAPI):
         db.commit()
         if backup_result.rowcount:
             _log.warning("Marked %d unfinished backup job(s) as error on startup", backup_result.rowcount)
-
-        cutoff_naive = (datetime.now(timezone.utc) - timedelta(days=7)).replace(tzinfo=None)
-        stale = db.execute(
-            sa_select(Gallery).where(
-                Gallery.deleted_at.isnot(None),
-                Gallery.deleted_at < cutoff_naive,
-            )
-        ).scalars().all()
-        for g in stale:
-            gallery_dir = os.path.join(settings.upload_dir, g.id)
-            if os.path.isdir(gallery_dir):
-                shutil.rmtree(gallery_dir, ignore_errors=True)
-                _log.info("Removed upload dir for deleted gallery %s", g.id)
 
         count = zip_job_repo.purge_expired(db)
         if count:
@@ -162,6 +147,15 @@ async def _lifespan(app: FastAPI):
     finally:
         db.close()
 
+    # Photos whose previews were still being rendered when the process stopped (a deploy in the
+    # middle of an upload) carry on where they left off.
+    from app.tasks.image_processing import requeue_pending
+    requeue_pending()
+
+    # Files of photos and galleries deleted since the last sweep leave the public folders.
+    from app.tasks import trash_task
+    trash_task.submit_sweep()
+
     # Regenerate thumb/medium renditions created with older, smaller size settings (non-blocking).
     from app.tasks.preview_upgrade import upgrade_previews_async
     upgrade_previews_async()
@@ -174,16 +168,20 @@ async def _lifespan(app: FastAPI):
     # Start the notification flusher (drains the outbox; coalesces bursts per gallery).
     from app.services import notification_service
     stop_event = asyncio.Event()
-    flusher = asyncio.create_task(notification_service.run_flusher(stop_event))
+    background = [
+        asyncio.create_task(notification_service.run_flusher(stop_event)),
+        asyncio.create_task(trash_task.run_periodic(stop_event)),
+    ]
 
     yield
 
     stop_event.set()
-    flusher.cancel()
-    try:
-        await flusher
-    except (asyncio.CancelledError, Exception):  # pragma: no cover
-        pass
+    for task in background:
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):  # pragma: no cover
+            pass
 
 
 app = FastAPI(title="ContactSheet API", version=__version__, lifespan=_lifespan)
@@ -198,7 +196,7 @@ async def _coded_http_exception_handler(request: Request, exc: CodedHTTPExceptio
     """Serialize client-visible errors with their stable ``code`` alongside the English detail."""
     return JSONResponse(
         status_code=exc.status_code,
-        content={"detail": exc.detail, "code": exc.code},
+        content={"detail": exc.detail, "code": exc.code, **exc.extra},
         headers=exc.headers,
     )
 

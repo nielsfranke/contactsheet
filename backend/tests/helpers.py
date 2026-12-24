@@ -4,12 +4,14 @@
 """Small builders shared across the test suite."""
 
 import io
+import os
 import struct
 import uuid
 
 from PIL import Image as PilImage
 
 from app.database import SessionLocal
+from app.models.image import Image
 from app.repositories import image_repo
 
 
@@ -18,6 +20,11 @@ def make_gallery(admin_client, name="Gallery", parent_id=None, mode="presentatio
     r = admin_client.post("/api/galleries", json=body)
     assert r.status_code == 201, r.text
     return r.json()
+
+
+def path_of(url: str) -> str:
+    """A media URL without its query: proxied ones carry the file version (`?v=…`)."""
+    return url.split("?", 1)[0]
 
 
 def png_bytes(color=(120, 60, 200), size=(16, 16)) -> bytes:
@@ -37,8 +44,6 @@ def big_jpeg_bytes(side=3000) -> bytes:
 
     High-frequency noise barely compresses, so a 3000² JPEG at top quality lands well past 10 MB —
     enough to prove header/cover uploads use their own, larger byte cap. Stays under max_image_pixels."""
-    import os
-
     img = PilImage.frombytes("RGB", (side, side), os.urandom(side * side * 3))
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=100, subsampling=0)
@@ -118,6 +123,34 @@ def psd16_bytes(color=(200, 100, 50), size=(6, 4), *, mode=3, rle=True, depth=16
         header + struct.pack(">I", 0) + struct.pack(">I", len(resources)) + resources
         + struct.pack(">I", 0) + image_data
     )
+
+
+def upload(client, gallery_id: str, name="photo.png", data: bytes | None = None) -> str:
+    """Upload one photo through the API (rendered right away, see conftest). Returns its id."""
+    r = client.post(
+        f"/api/galleries/{gallery_id}/images",
+        files=[("files", (name, data or png_bytes(), "image/png"))],
+    )
+    assert r.status_code == 201, r.text
+    return r.json()[0]["id"]
+
+
+def stored_name(image_id: str) -> str:
+    """File name of a photo on disk; deleted photos included."""
+    db = SessionLocal()
+    try:
+        return db.get(Image, image_id).stored_filename
+    finally:
+        db.close()
+
+
+def files_below(root: str) -> set[str]:
+    """Relative paths of all files below a folder."""
+    return {
+        os.path.relpath(os.path.join(dirpath, name), root)
+        for dirpath, _dirs, names in os.walk(root)
+        for name in names
+    }
 
 
 def add_image(gallery_id: str, *, status="done", filename="photo.jpg", sort_order=0,

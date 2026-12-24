@@ -3,8 +3,9 @@
 
 import datetime as _dt
 
+from fastapi import Depends
 from sqlalchemy import DateTime, TypeDecorator, create_engine, event
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
 
@@ -80,7 +81,7 @@ class Base(DeclarativeBase):
     pass
 
 
-def get_db():
+def _open_session():
     # A restore is swapping the database file: no request may open a session until it's done
     # (see app/maintenance.py). 503 + Retry-After so clients simply try again in a moment.
     from app import maintenance
@@ -102,3 +103,14 @@ def get_db():
             db.close()
     finally:
         session.__exit__(None, None, None)
+
+
+async def get_db(db: Session = Depends(_open_session, scope="function")) -> Session:
+    """The request's database session. It ends when the endpoint returns, *before* the response is
+    sent. FastAPI's default is to keep it until the last byte is out: then every ZIP or video
+    download on a slow line occupies one of the pool's connections for its whole duration, and
+    enough of them block the instance for everybody (gallery pages included).
+
+    So nothing may touch `db` from inside a streamed body or a BackgroundTask; those open their own
+    session."""
+    return db

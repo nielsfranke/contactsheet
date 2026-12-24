@@ -108,6 +108,19 @@ def delete_image(
     image_service.delete_image(db, image_id)
 
 
+@router.post("/images/{image_id}/reprocess", response_model=ImageResponse)
+def reprocess_image(
+    image_id: str,
+    db: Session = Depends(get_db),
+    storage: StorageProvider = Depends(get_storage),
+    _admin: str = Depends(get_current_admin),
+):
+    """Render the previews of a photo again, e.g. after they failed."""
+    image = image_service.reprocess_image(db, image_id)
+    count = comment_repo.count_for_image(db, image_id)
+    return image_service._image_to_response(image, storage, include_original_url=True, comment_count=count)
+
+
 @router.post("/galleries/{gallery_id}/images/{image_id}/approve", response_model=ImageResponse)
 def approve_image(
     gallery_id: str,

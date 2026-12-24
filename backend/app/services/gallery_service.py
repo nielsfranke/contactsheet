@@ -6,9 +6,9 @@ import json
 import os
 import re
 import secrets
-import shutil
 import string
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
@@ -37,7 +37,10 @@ from app.schemas.gallery import (
 )
 from app.schemas.watermark import WatermarkSettings
 from app.services import watermark_service
+from app.storage import og_cache
 from app.storage.base import StorageProvider
+from app.tasks import trash_task
+from app.zip_selection import ZipSelection
 
 # URL-safe slug: 3–80 chars, lowercase alphanumerics + hyphens, no leading/trailing hyphen.
 _SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,78}[a-z0-9])?$")
@@ -201,6 +204,19 @@ def public_branding_asset_path(db: Session, share_token: str, kind: str) -> tupl
     return gallery, path
 
 
+def media_version(stored_filename: str) -> str:
+    """Short tag of a photo's current file, used in proxied URLs (`?v=`) and the watermark cache.
+    The proxy addresses photos by id, and Replace keeps the id, so without it a browser would keep
+    showing the old picture. Hashed because the file name itself must not reach clients (see
+    `variants_protected`)."""
+    return hashlib.sha1(stored_filename.encode()).hexdigest()[:10]
+
+
+def proxy_media_url(gallery_token: str, image_id: str, stored_filename: str, variant: str) -> str:
+    """Access-checked URL of a photo's `thumb`/`small`/`medium`/`original` on the public surface."""
+    return f"/api/public/g/{gallery_token}/images/{image_id}/{variant}?v={media_version(stored_filename)}"
+
+
 def _is_expired(gallery: Gallery) -> bool:
     if not gallery.expires_at:
         return False
@@ -273,9 +289,9 @@ def _effective_cover_url(
     uploaded = _uploaded_cover_url(gallery, public=public)
     if uploaded:
         return uploaded
-    if photo_cover and photo_cover.processing_status == "done":
+    if photo_cover and photo_cover.processing_status == "done" and not photo_cover.is_video:
         if public and variants_protected(gallery):
-            return f"/api/public/g/{gallery.share_token}/images/{photo_cover.id}/thumb"
+            return proxy_media_url(gallery.share_token, photo_cover.id, photo_cover.stored_filename, "thumb")
         return storage.get_url(f"{gallery.id}/thumb/{photo_cover.stored_filename}")
     return None
 
@@ -287,7 +303,7 @@ def _hero_medium_url(gallery: Gallery, image_id: str, stored_filename: str,
     public proxy (which composites the watermark) so an auto-header never leaks an un-watermarked
     or un-gated view."""
     if (watermark_enabled or variants_protected(gallery)) and gallery.share_token:
-        return f"/api/public/g/{gallery.share_token}/images/{image_id}/medium"
+        return proxy_media_url(gallery.share_token, image_id, stored_filename, "medium")
     return storage.get_url(f"{gallery.id}/medium/{stored_filename}")
 
 
@@ -502,11 +518,7 @@ def update_gallery(
         updates["watermark_settings"] = normalized.model_dump_json()
         # The composited cache is keyed per settings-hash — superseded hashes would linger on disk
         # forever. It's pure cache, so drop it wholesale whenever the settings change.
-        for variant in ("thumb", "small", "medium"):
-            shutil.rmtree(
-                os.path.join(app_config.upload_dir, gallery.id, f"{variant}-wm"),
-                ignore_errors=True,
-            )
+        watermark_service.purge_gallery_cache(gallery.id)
     if data.headline is not None:
         updates["headline"] = data.headline or None  # "" → None
 
@@ -673,6 +685,7 @@ def delete_gallery(db: Session, gallery_id: str) -> None:
     if not gallery:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gallery not found")
     gallery_repo.soft_delete(db, gallery)
+    trash_task.submit_sweep()
     realtime_publish_admin("gallery", gallery_id)
 
 
@@ -681,6 +694,7 @@ def empty_gallery(db: Session, gallery_id: str) -> None:
     if not gallery:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gallery not found")
     gallery_repo.empty(db, gallery)
+    trash_task.submit_sweep()
     # Emptying soft-deletes the whole descendant subtree, so the tree changes too.
     realtime_publish_admin("gallery", gallery_id)
 
@@ -802,75 +816,81 @@ def get_public_gallery(
     return gallery, public
 
 
-def _meta_image_path(gallery: Gallery, db: Session, storage: StorageProvider) -> str | None:
-    """Filesystem path of the link-preview source: header → uploaded cover → first photo (medium).
+@dataclass(frozen=True)
+class PreviewImage:
+    """The picture behind a share link's preview card, before it is scaled down."""
 
-    The og:image is *derived* from this (bounded small) rather than serving it raw — a multi-MB
-    header otherwise breaks WhatsApp's link preview. Returns None when the file is absent on disk."""
-    if gallery.header_image_filename:
-        p = os.path.join(app_config.branding_dir, "gallery-headers", gallery.id, gallery.header_image_filename)
-        return p if os.path.exists(p) else None
-    if gallery.cover_image_filename:
-        p = os.path.join(app_config.branding_dir, "gallery-covers", gallery.id, gallery.cover_image_filename)
-        return p if os.path.exists(p) else None
-    photo = gallery_repo.get_cover_image(db, gallery, only_approved=True)
-    if photo and photo.processing_status == "done":
-        rel = f"{gallery.id}/medium/{photo.stored_filename}"
-        if storage.exists(rel):
-            src = os.path.join(app_config.upload_dir, gallery.id, "medium", photo.stored_filename)
-            # A gallery photo, unlike the header/cover uploads: if the gallery is watermarked, the
-            # preview must be too — never a clean 1200 px copy of what the gallery only shows marked.
-            if watermark_active(gallery):
-                ws = json.loads(gallery.watermark_settings)
-                src, _etag = watermark_service.composited_variant(gallery.id, photo.id, "medium", src, ws)
-            return src
-    return None
+    gallery_id: str
+    path: str
+    etag: str
+    # (image id, settings) when the source is a photo of a watermarked gallery: the preview must
+    # carry the mark too, never a clean 1200 px copy of what the gallery only shows marked.
+    watermark: tuple[str, dict] | None = None
 
 
-# In-process cache of rendered og:images, keyed on the ETag (source path + mtime + og params), like
-# branding_icon. Small JPEGs; bounded in practice by the number of galleries with a preview image.
-_OG_CACHE: dict[str, bytes] = {}
+def _preview_image(gallery: Gallery, db: Session) -> PreviewImage | None:
+    """Source of the link preview: header → uploaded cover → first photo (medium).
 
-
-def get_og_image_source(
-    db: Session, share_token: str, storage: StorageProvider
-) -> tuple[str, str] | None:
-    """(filesystem path, ETag) for a share link's preview image, or None when there's no controlled
-    preview — unknown/expired token, password-protected gallery, or no image on disk. Cheap (a stat
-    only), so a conditional 304 needn't read or resize the file."""
-    gallery = gallery_repo.get_by_share_token(db, share_token)
-    if not gallery:
-        return None
-    if gallery.expires_at:
-        expires = gallery.expires_at
-        if expires.tzinfo is None:
-            expires = expires.replace(tzinfo=timezone.utc)
-        if expires < datetime.now(timezone.utc):
+    Decided without looking at the media volume. That may be a disk that went to sleep and needs ten
+    seconds to spin up, and `/meta` holds back the whole gallery page until it answers. A photo's
+    row (`done`) and file name (new on every upload and Replace) are enough to know what to show."""
+    photo_id = None
+    watermark = None
+    if gallery.header_image_filename or gallery.cover_image_filename:
+        kind = "header" if gallery.header_image_filename else "cover"
+        subdir, attr = _BRANDING_KINDS[kind]
+        path = os.path.join(app_config.branding_dir, subdir, gallery.id, getattr(gallery, attr))
+        if not os.path.exists(path):
             return None
-    if gallery.password_hash is not None:
-        return None
-    path = _meta_image_path(gallery, db, storage)
-    if not path:
-        return None
-    sig = f"{path}|{os.path.getmtime(path)}|{app_config.og_image_max_px}|{app_config.og_image_quality}"
-    return path, hashlib.sha1(sig.encode()).hexdigest()[:16]
+    else:
+        photo = gallery_repo.get_cover_image(db, gallery, only_approved=True)
+        if not photo or photo.processing_status != "done" or photo.is_video:
+            return None
+        photo_id = photo.id
+        path = os.path.join(app_config.upload_dir, gallery.id, "medium", photo.stored_filename)
+        if watermark_active(gallery):
+            watermark = (photo.id, json.loads(gallery.watermark_settings))
+    # The og:image is *derived* from this (bounded small) rather than serving it raw — a multi-MB
+    # header otherwise breaks WhatsApp's link preview.
+    sig = "|".join([
+        path, photo_id or "", gallery.watermark_settings if watermark else "",
+        str(app_config.og_image_max_px), str(app_config.og_image_quality),
+    ])
+    return PreviewImage(gallery.id, path, hashlib.sha1(sig.encode()).hexdigest()[:16], watermark)
 
 
-def render_og_image(path: str, etag: str) -> bytes:
-    """Bounded JPEG for the link preview (≤ og_image_max_px), cached on the ETag. Imported lazily to
-    avoid pulling the Pillow pipeline into modules that only need gallery CRUD."""
-    cached = _OG_CACHE.get(etag)
+def get_og_image_source(db: Session, share_token: str) -> PreviewImage | None:
+    """The preview image of a share link, or None when there is none to show: unknown/expired token,
+    password-protected gallery, or no picture yet. Database only, so a conditional 304 is free."""
+    gallery = gallery_repo.get_by_share_token(db, share_token)
+    if not gallery or _is_expired(gallery) or gallery.password_hash is not None:
+        return None
+    return _preview_image(gallery, db)
+
+
+def render_og_image(source: PreviewImage) -> bytes | None:
+    """Bounded JPEG for the link preview (≤ og_image_max_px), or None when the source file is gone
+    or can't be watermarked. Cached on the data volume (storage/og_cache.py), so it survives restarts
+    and a repeat unfurl needs neither the media disk nor Pillow, which is imported lazily to keep the
+    pipeline out of modules that only need gallery CRUD."""
+    cached = og_cache.read(source.gallery_id, source.etag)
     if cached is not None:
         return cached
     from app.tasks.image_processing import resize_bytes
 
-    with open(path, "rb") as f:
-        raw = f.read()
+    path = source.path
+    try:
+        if source.watermark:
+            image_id, ws = source.watermark
+            path, _etag = watermark_service.composited_variant(
+                source.gallery_id, image_id, "medium", path, ws, media_version(os.path.basename(path)),
+            )
+        with open(path, "rb") as f:
+            raw = f.read()
+    except (FileNotFoundError, watermark_service.WatermarkUnavailable):
+        return None
     data = resize_bytes(raw, app_config.og_image_max_px, app_config.og_image_quality)
-    # Bound the cache (FIFO) so churn over many galleries / header changes can't grow it unbounded.
-    if len(_OG_CACHE) >= 256:
-        _OG_CACHE.pop(next(iter(_OG_CACHE)))
-    _OG_CACHE[etag] = data
+    og_cache.write(source.gallery_id, source.etag, data)
     return data
 
 
@@ -882,9 +902,7 @@ def _absolutize(rel: str | None, base: str | None) -> str | None:
     return base.rstrip("/") + rel
 
 
-def get_gallery_meta(
-    db: Session, share_token: str, storage: StorageProvider
-) -> GalleryMetaResponse:
+def get_gallery_meta(db: Session, share_token: str) -> GalleryMetaResponse:
     """Side-effect-free preview metadata for a share link (Open Graph / link unfurls).
 
     Unlike ``get_public_gallery`` this enqueues NO view notification and logs NO activity — a
@@ -892,20 +910,13 @@ def get_gallery_meta(
     tokens 404 so the frontend falls back to the generic preview. Password-protected galleries
     expose their name but not the cover image."""
     gallery = gallery_repo.get_by_share_token(db, share_token)
-    if not gallery:
+    if not gallery or _is_expired(gallery):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gallery not found")
-
-    if gallery.expires_at:
-        expires = gallery.expires_at
-        if expires.tzinfo is None:
-            expires = expires.replace(tzinfo=timezone.utc)
-        if expires < datetime.now(timezone.utc):
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gallery not found")
 
     app_settings = settings_repo.get(db)
     password_protected = gallery.password_hash is not None
     image_url = None
-    if not password_protected and _meta_image_path(gallery, db, storage):
+    if not password_protected and _preview_image(gallery, db):
         # Point at the bounded og:image endpoint (not the raw header/cover), so WhatsApp's strict
         # image-size cap is always satisfied. See docs/architecture/.
         image_url = _absolutize(
@@ -1036,6 +1047,47 @@ def clear_watermark_file(db: Session, gallery_id: str, storage: StorageProvider)
 
 
 # --- Public ZIP composition ------------------------------------------------------------------------
+
+def _nothing_to_download() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST, detail="Nothing to download in the current selection"
+    )
+
+
+def public_zip_selection(
+    db: Session, gallery: Gallery, image_ids: set[str] | None, sub_tokens: set[str]
+) -> ZipSelection:
+    """What a visitor really gets of what they asked for: photos this gallery shows them, or the
+    whole gallery with the sub-galleries they could open on their own. 400 when nothing is left.
+    Database only, so asking doesn't wait for a sleeping media disk."""
+    if image_ids is not None:
+        shown = {img.id for img in image_repo.get_by_gallery(db, gallery.id, only_approved=True)}
+        if not image_ids & shown:
+            raise _nothing_to_download()
+        return ZipSelection(gallery.id, image_ids=frozenset(image_ids & shown))
+    _entries, total = public_zip_entries(db, gallery, sub_tokens)
+    if total == 0:
+        raise _nothing_to_download()
+    children = downloadable_children(db, gallery, sub_tokens)
+    return ZipSelection(gallery.id, sub_tokens=frozenset(c.share_token for c in children))
+
+
+def public_zip_members(db: Session, gallery: Gallery, selection: ZipSelection) -> list[tuple[str, str]]:
+    """`(path, name in the archive)` of every file in a public ZIP. Decides everything afresh: a
+    remembered selection may be hours old and must not outlive a deletion or a changed setting."""
+    from app.tasks.zip_task import collect_members
+
+    if selection.image_ids is not None:
+        members = collect_members(
+            db, [(gallery.id, "")], only_approved=True, image_ids=set(selection.image_ids)
+        )
+    else:
+        entries, _total = public_zip_entries(db, gallery, set(selection.sub_tokens))
+        members = collect_members(db, entries, only_approved=True)
+    if not members:
+        raise _nothing_to_download()
+    return members
+
 
 def public_zip_entries(db: Session, gallery: Gallery, sub_tokens: set[str]) -> tuple[list[tuple[str, str]], int]:
     """(gallery_id, folder) entries for a public "download all (+ selected sub-galleries)" ZIP, and

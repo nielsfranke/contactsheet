@@ -4,7 +4,7 @@
 import os
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     branding_dir: str = "/data/branding"
     watermarks_dir: str = "/data/watermarks"
     zip_ttl_hours: int = 24
+    # Days the files of deleted photos and galleries stay in the trash (unreachable, but still on
+    # disk) before they are erased. 0 erases them right away. See app/storage/trash.py.
+    trash_retention_days: int = Field(default=30, ge=0)
     max_video_bytes: int = 2_147_483_648   # 2 GB
 
     # Notification delivery hard wall-clock timeout (seconds) per channel send, so a slow/hung

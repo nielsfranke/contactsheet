@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
+from app import zip_selection
 from app.auth.dependencies import GalleryAccess, gallery_id_from_token_value, get_optional_admin, get_optional_gallery_token
 from app.auth.jwt import create_gallery_token
 from app.auth.password import verify_password
@@ -27,9 +28,10 @@ from app.schemas.gallery import GalleryMetaResponse
 from app.schemas.image import ImageResponse, PublicFlagRequest, PublicLikeRequest, PublicRateRequest, UploadResponse
 from app.schemas.settings import LegalPageResponse
 from app.schemas.vote import VoteCreate, VoteResponse
+from app.schemas.zip_job import PublicZipRequest, PublicZipSelection
 from app.services import activity_service, collection_service, comment_service, gallery_service, image_service, notification_service, watermark_service
 from app.storage.base import StorageProvider
-from app.tasks.zip_task import collect_members, open_zip_stream, safe_folder
+from app.tasks.zip_task import open_zip_stream, safe_folder
 from app.utils import attachment_disposition
 
 router = APIRouter(prefix="/api/public", tags=["public"])
@@ -93,38 +95,30 @@ def get_public_gallery(
 
 
 @router.get("/g/{share_token}/meta", response_model=GalleryMetaResponse)
-def get_public_gallery_meta(
-    share_token: str,
-    db: Session = Depends(get_db),
-    storage: StorageProvider = Depends(get_storage),
-):
+def get_public_gallery_meta(share_token: str, db: Session = Depends(get_db)):
     """Open Graph preview metadata for a share link. Read-only and side-effect-free: a link-unfurl
     by a chat app must not enqueue a view notification or log an activity."""
-    return gallery_service.get_gallery_meta(db, share_token, storage)
+    return gallery_service.get_gallery_meta(db, share_token)
 
 
 _OG_CACHE_CONTROL = "public, max-age=300, must-revalidate"
 
 
 @router.get("/g/{share_token}/og-image")
-def get_public_gallery_og_image(
-    share_token: str,
-    request: Request,
-    db: Session = Depends(get_db),
-    storage: StorageProvider = Depends(get_storage),
-) -> Response:
+def get_public_gallery_og_image(share_token: str, request: Request, db: Session = Depends(get_db)) -> Response:
     """Bounded Open Graph preview image for a share link, derived on the fly from the gallery's
     header/cover/first photo (never the raw multi-MB original, which breaks WhatsApp's preview).
     Side-effect-free, ETag-cached. 404s for unknown/expired/password-protected galleries so the
     unfurl falls back to the generic preview."""
-    src = gallery_service.get_og_image_source(db, share_token, storage)
-    if src is None:
+    source = gallery_service.get_og_image_source(db, share_token)
+    if source is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No preview image")
-    path, sig = src
-    etag = f'"{sig}"'
+    etag = f'"{source.etag}"'
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers={"ETag": etag, "Cache-Control": _OG_CACHE_CONTROL})
-    data = gallery_service.render_og_image(path, sig)
+    data = gallery_service.render_og_image(source)
+    if data is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No preview image")
     return Response(
         content=data,
         media_type="image/jpeg",
@@ -475,7 +469,9 @@ def get_public_original(
         media_type=image.mime_type,
         filename=image.original_filename,
         content_disposition_type="inline" if image.is_video else "attachment",
-        headers={"Cache-Control": "private, max-age=3600"},
+        # Without X-Accel-Buffering nginx would copy up to 1 GB of every request into its temp folder,
+        # and a player seeking through a video makes many.
+        headers={"Cache-Control": "private, max-age=3600", "X-Accel-Buffering": "no"},
     )
 
 
@@ -512,18 +508,24 @@ def _watermarked_variant(
     if not watermark_service.is_active(ws):
         return FileResponse(src_path, media_type="image/jpeg", headers={"Cache-Control": cache_control})
 
-    cache_path, etag = watermark_service.composited_variant(gallery.id, image.id, variant, src_path, ws)
+    try:
+        cache_path, etag = watermark_service.composited_variant(
+            gallery.id, image.id, variant, src_path, ws,
+            gallery_service.media_version(image.stored_filename),
+        )
+    except watermark_service.WatermarkUnavailable:
+        # Better no picture than one without its mark. Not cached, so it's back once that's fixed.
+        raise CodedHTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code="watermark_unavailable",
+            detail="The watermark of this gallery can't be applied",
+            headers={"Cache-Control": "no-store"},
+        ) from None
+    headers = {"Cache-Control": cache_control, "ETag": etag}
     if request.headers.get("if-none-match") == etag:
-        return Response(status_code=304)
+        return Response(status_code=304, headers=headers)
 
-    return FileResponse(
-        cache_path,
-        media_type="image/jpeg",
-        headers={
-            "Cache-Control": cache_control,
-            "ETag": etag,
-        },
-    )
+    return FileResponse(cache_path, media_type="image/jpeg", headers=headers)
 
 
 @router.get("/g/{share_token}/votes", response_model=list[VoteResponse])
@@ -648,65 +650,83 @@ def public_delete_comment(
     comment_service.delete_comment(db, gallery.id, image_id, comment_id, requester_name=reviewer)
 
 
+def _downloadable_gallery(db: Session, share_token: str, access: GalleryAccess | None):
+    """The gallery behind the link, if this visitor may download from it."""
+    gallery = gallery_service.resolve_public_gallery(db, share_token)
+    _require_gallery_access(gallery, access)
+    if not gallery_service.originals_downloadable(gallery):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Downloads are disabled for this gallery")
+    return gallery
+
+
+def _id_set(joined: str) -> set[str]:
+    return {part for part in joined.split(",") if part}
+
+
+@router.post("/g/{share_token}/zip/check", response_model=PublicZipSelection)
+@limiter.limit("60/minute")
+def prepare_public_zip(
+    request: Request,
+    share_token: str,
+    body: PublicZipRequest,
+    db: Session = Depends(get_db),
+    gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
+):
+    """Pre-flight for the streaming download: the same gates as `/zip/stream` (token, downloads
+    on, non-empty selection). The browser can't recover from a non-2xx on a navigation — it would
+    show the JSON error instead of the gallery — so the client checks here first. The answer is the
+    key to open `/zip/stream` with; the selection itself is too long for a URL (zip_selection.py)."""
+    gallery = _downloadable_gallery(db, share_token, gallery_id_from_token)
+    image_ids = None if body.images is None else set(body.images)
+    selection = gallery_service.public_zip_selection(db, gallery, image_ids, set(body.subs))
+    return PublicZipSelection(selection=zip_selection.remember(selection))
+
+
 @router.get("/g/{share_token}/zip/check", status_code=204)
+@limiter.limit("60/minute")
 def check_public_zip(
+    request: Request,
     share_token: str,
     subs: str = Query(""),
     images: str = Query(""),
     db: Session = Depends(get_db),
-    storage: StorageProvider = Depends(get_storage),
     gallery_id_from_token: GalleryAccess | None = Depends(get_optional_gallery_token),
 ):
-    """Pre-flight for the streaming download: the same gates as `/zip/stream` (token, downloads
-    on, non-empty selection), no body. The browser can't recover from a non-2xx on a navigation —
-    it would show the JSON error instead of the gallery — so the client checks here first."""
-    gallery = gallery_service.resolve_public_gallery(db, share_token)
-    _require_gallery_access(gallery, gallery_id_from_token)
-    if not gallery_service.originals_downloadable(gallery):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Downloads are disabled for this gallery")
-    image_ids = {i for i in images.split(",") if i}
-    if image_ids:
-        members = collect_members(db, [(gallery.id, "")], only_approved=True, image_ids=image_ids)
-        if not members:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Nothing to download in the current selection")
-    else:
-        _entries, total = gallery_service.public_zip_entries(db, gallery, {t for t in subs.split(",") if t})
-        if total == 0:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Nothing to download in the current selection")
+    """The same check with the selection in the URL, for short ones (scripts, pages loaded before
+    an upgrade)."""
+    gallery = _downloadable_gallery(db, share_token, gallery_id_from_token)
+    gallery_service.public_zip_selection(db, gallery, _id_set(images) or None, _id_set(subs))
     return Response(status_code=204)
 
 
 @router.get("/g/{share_token}/zip/stream")
+@limiter.limit("60/minute")
 def stream_public_zip(
     request: Request,
     share_token: str,
+    selection: str = Query("", description="Key of a selection prepared with POST /zip/check"),
     subs: str = Query("", description="Comma-separated sub-gallery share tokens to include"),
     images: str = Query("", description="Comma-separated image ids (filtered single-gallery download)"),
     token: str | None = Query(None, description="Gallery JWT (browsers can't set an auth header on a download)"),
     db: Session = Depends(get_db),
-    storage: StorageProvider = Depends(get_storage),
     is_admin: bool = Depends(get_optional_admin),
 ):
     """Stream the gallery (+ selected sub-galleries, or a filtered image selection) as a ZIP, built
     on the fly with no temp file and a real Content-Length — no "preparing" step. STORED makes the
     archive size exact and computable up front. See docs/architecture/streaming-zip-downloads.md."""
-    gallery = gallery_service.resolve_public_gallery(db, share_token)
     # A browser navigation can't carry an Authorization header, so the gallery JWT rides in ?token=.
-    _require_gallery_access(gallery, gallery_id_from_token_value(token))
-    if not gallery_service.originals_downloadable(gallery):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Downloads are disabled for this gallery")
-
-    image_ids = {i for i in images.split(",") if i}
-    if image_ids:
-        members = collect_members(db, [(gallery.id, "")], only_approved=True, image_ids=image_ids)
+    gallery = _downloadable_gallery(db, share_token, gallery_id_from_token_value(token))
+    if selection:
+        wanted = zip_selection.recall(selection, gallery.id)
+        if wanted is None:
+            raise CodedHTTPException(
+                status_code=status.HTTP_410_GONE,
+                code="zip_selection_expired",
+                detail="This download has expired. Please start it again from the gallery.",
+            )
     else:
-        sub_tokens = {t for t in subs.split(",") if t}
-        entries, _total = gallery_service.public_zip_entries(db, gallery, sub_tokens)
-        members = collect_members(db, entries, only_approved=True)
-
-    if not members:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Nothing to download in the current selection")
-
+        wanted = gallery_service.public_zip_selection(db, gallery, _id_set(images) or None, _id_set(subs))
+    members = gallery_service.public_zip_members(db, gallery, wanted)
     zs = open_zip_stream(members)
     content_length = len(zs)
 

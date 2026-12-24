@@ -1,12 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Niels Franke
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-import glob
 import json
 import os
 import shutil
-import tempfile
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, UploadFile, status
@@ -19,20 +18,14 @@ from app.models.image import Image
 from app.realtime import publish as realtime_publish, publish_admin as realtime_publish_admin
 from app.repositories import activity_repo, collection_repo, comment_repo, gallery_repo, image_repo, like_repo, vote_repo
 from app.schemas.image import GlobalSearchResult, ImageResponse, ImageUpdate, PhotoPage, UploadResponse
-from app.services import gallery_service, notification_service
+from app.services import gallery_service, notification_service, watermark_service
 from app.storage import format_detect
-from app.storage.base import StorageProvider
+from app.storage.base import IMAGE_SUBDIRS, StorageProvider
+from app.tasks import trash_task
 from app.tasks.image_processing import resize_bytes, submit_image_processing
 
 # Number of leading bytes sniffed to detect the file format (covers every magic in format_detect).
 _HEADER_BYTES = 32
-
-# On-disk rendition tiers keyed under `{gallery_id}/{subdir}/{stored_filename}`: the source original
-# plus the three previews the worker generates (see tasks/image_processing.preview_targets). Any code
-# that relocates a photo's files (move/copy between galleries) must walk this full set — dropping one
-# (historically `small`) orphans it in the source gallery while its URL is rebuilt from the new
-# gallery id, giving a 404 preview. Single source of truth so the two call sites can't drift.
-_IMAGE_SUBDIRS = ("original", "thumb", "small", "medium")
 
 # Human-readable list of accepted formats, for the "unsupported type" error.
 _ACCEPTED_LABEL = "JPEG, PNG, WebP, TIFF, PSD, camera RAW, MP4, MOV, WebM"
@@ -103,7 +96,11 @@ def _image_to_response(
     # static `…/original/{sf}` path, and it re-checks the gallery JWT on every fetch. Public-only
     # (needs share_token); admin keeps the direct static URLs.
     proxied = proxy_variants and share_token
-    base = f"/api/public/g/{share_token}/images/{image.id}" if proxied else None
+
+    def url(variant: str) -> str:
+        if proxied:
+            return gallery_service.proxy_media_url(share_token, image.id, sf, variant)
+        return storage.get_url(f"{gallery_id}/{variant}/{sf}")
 
     thumb_url = None
     small_url = None
@@ -113,20 +110,15 @@ def _image_to_response(
         # No renditions; the original streams directly to a <video> tag. Always
         # exposed so clips play even when the download button is hidden, and even
         # in watermark-protected galleries (video can't be watermarked).
-        video_url = f"{base}/original" if proxied else storage.get_url(f"{gallery_id}/original/{sf}")
+        video_url = url("original")
     elif image.processing_status == "done":
-        if proxied:
-            thumb_url = f"{base}/thumb"
-            small_url = f"{base}/small"
-            medium_url = f"{base}/medium"
-        else:
-            thumb_url = storage.get_url(f"{gallery_id}/thumb/{sf}")
-            small_url = storage.get_url(f"{gallery_id}/small/{sf}")
-            medium_url = storage.get_url(f"{gallery_id}/medium/{sf}")
+        thumb_url = url("thumb")
+        small_url = url("small")
+        medium_url = url("medium")
 
     original_url = None
     if include_original_url and (image.is_video or not watermarked):
-        original_url = f"{base}/original" if proxied else storage.get_url(f"{gallery_id}/original/{sf}")
+        original_url = url("original")
 
     # Metadata is gated server-side, not just hidden by the UI: EXIF carries GPS coordinates and
     # IPTC free text — a gallery with `show_exif` off must not hand them to anyone with the link.
@@ -371,6 +363,8 @@ def _replace_in_place(
     old_stored = target.stored_filename
     for sibling in matches[1:]:
         image_repo.soft_delete(db, sibling)
+    if matches[1:]:
+        trash_task.submit_sweep()
     # Row first, files second: if the commit fails the live row still points at files that exist.
     updated = image_repo.update_fields(
         db,
@@ -384,32 +378,17 @@ def _replace_in_place(
         exif_data=None,
         iptc_data=None,
         processing_status="done" if is_video else "pending",
+        processing_attempts=0,
         embedding_status="skipped" if is_video else "pending",
     )
-    for subdir in _IMAGE_SUBDIRS:
+    for subdir in IMAGE_SUBDIRS:
         storage.delete(f"{gallery_id}/{subdir}/{old_stored}")
-    # The watermark cache is keyed on the image *id* (which replace deliberately keeps) — purge it,
-    # or the public proxy would keep serving the pre-replace pixels under an unchanged ETag.
-    _purge_watermark_cache(gallery_id, [target.id])
+    # Never served again (cache names and URLs carry the file version), just dead weight.
+    watermark_service.purge_cache(gallery_id, [target.id])
     if not is_video:
         submit_image_processing(updated.id, gallery_id, new_stored)
     realtime_publish(gallery_id, "image", image_id=updated.id)
     return updated
-
-
-def _purge_watermark_cache(gallery_id: str, image_ids: list[str]) -> None:
-    """Drop composited `{variant}-wm/{image_id}_*.jpg` files for these images in `gallery_id`."""
-    for subdir in _IMAGE_SUBDIRS:
-        if subdir == "original":
-            continue
-        for image_id in image_ids:
-            for stale in glob.glob(
-                os.path.join(settings.upload_dir, gallery_id, f"{subdir}-wm", f"{image_id}_*.jpg")
-            ):
-                try:
-                    os.remove(stale)
-                except OSError:
-                    pass
 
 
 def _detach_from_source_gallery(db: Session, source_gallery_id: str, image_ids: list[str]) -> None:
@@ -420,7 +399,96 @@ def _detach_from_source_gallery(db: Session, source_gallery_id: str, image_ids: 
     if source and source.cover_image_id in image_ids:
         source.cover_image_id = None
     collection_repo.remove_images_from_gallery(db, source_gallery_id, image_ids)
-    _purge_watermark_cache(source_gallery_id, image_ids)
+    watermark_service.purge_cache(source_gallery_id, image_ids)
+
+
+@dataclass(frozen=True)
+class _IncomingFile:
+    """One file of an upload request that passed every check and can be stored."""
+
+    file: UploadFile
+    fmt: format_detect.Format
+    size: int
+    original_filename: str
+    action: str | None  # duplicate resolution: "replace" | "keep_both" | None
+
+
+def _byte_size(file: UploadFile) -> int:
+    if file.size is not None:
+        return file.size
+    file.file.seek(0, os.SEEK_END)
+    size = file.file.tell()
+    file.file.seek(0)
+    return size
+
+
+def _check_incoming(
+    file: UploadFile,
+    name: str,
+    action: str | None,
+    *,
+    max_image_bytes: int | None,
+    allow_video: bool,
+    allowed_keys: frozenset[str] | None,
+) -> _IncomingFile:
+    """Format and size check of one file; raises the coded error it has earned."""
+    # Detect the real format from the leading bytes — the browser content_type is unreliable
+    # (often empty/octet-stream) for TIFF/PSD/RAW. Peek the header, then rewind for the copy. The
+    # format comes from the bytes themselves, so a spoofed extension can't smuggle a different type.
+    header = file.file.read(_HEADER_BYTES)
+    file.file.seek(0)
+    fmt = format_detect.detect_format(header, file.filename or "")
+    if fmt is None:
+        raise _unsupported_type(allowed_keys)
+    if fmt.kind == "video" and not allow_video:
+        raise CodedHTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            code="client_upload_video",
+            detail="Video upload is not available for client uploads — images only",
+        )
+    if allowed_keys is not None and fmt.key not in allowed_keys:
+        # The public path never reaches the PSD/TIFF/RAW decoders (Pillow plugins + LibRaw):
+        # they're the historically fuzz-rich ones and an anonymous visitor doesn't need them.
+        # (Exception: PSD/PSB/TIFF in a gallery the photographer opted into large files.)
+        raise _unsupported_type(allowed_keys)
+
+    # Per-format size ceiling: videos are stored as-is (large cap); large working documents
+    # (PSD/PSB/TIFF) get the multi-GB document cap on the admin path (and client uploads to a
+    # large-files gallery) — other client uploads keep their own small per-file cap
+    # (max_image_bytes is set → not None). Everything else = 300 MB.
+    if fmt.kind == "video":
+        size_cap = settings.max_video_bytes
+    elif max_image_bytes is None and fmt.key in _LARGE_DOCUMENT_KEYS:
+        size_cap = settings.max_document_bytes
+    else:
+        size_cap = max_image_bytes or settings.max_upload_bytes
+    size = _byte_size(file)
+    if size > size_cap:
+        raise _too_large()
+    return _IncomingFile(file=file, fmt=fmt, size=size, original_filename=name, action=action)
+
+
+def _too_large() -> CodedHTTPException:
+    return CodedHTTPException(
+        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+        code="upload_too_large",
+        detail="File exceeds maximum upload size",
+    )
+
+
+def _refused(rejected: list[tuple[int, str, CodedHTTPException]]) -> CodedHTTPException:
+    """One error for a request with unusable files. It names them all (`rejected`, by position in
+    the request), so a client can drop exactly those and send the rest again."""
+    _index, name, first = rejected[0]
+    more = f" (and {len(rejected) - 1} more refused)" if len(rejected) > 1 else ""
+    return CodedHTTPException(
+        status_code=first.status_code,
+        code=first.code,
+        detail=f"{name}: {first.detail}{more}",
+        extra={"rejected": [
+            {"index": index, "file": file_name, "code": exc.code} for index, file_name, exc in rejected
+        ]},
+    )
 
 
 def upload_images(
@@ -437,7 +505,11 @@ def upload_images(
     duplicate_actions: dict[str, str] | None = None,
     min_free_bytes: int | None = None,
 ) -> list[UploadResponse]:
-    """`duplicate_actions` maps an incoming `original_filename` → "replace" | "keep_both" | "skip".
+    """Store the files of one request, all or nothing: every file is checked before the first one is
+    saved. Otherwise a single bad file would fail the request with the files before it already in the
+    gallery, and sending the batch again would duplicate them.
+
+    `duplicate_actions` maps an incoming `original_filename` → "replace" | "keep_both" | "skip".
     A name absent from the map keeps the legacy behaviour (silent append) — the backward-compat
     contract for PAT clients (Lightroom/Capture One) that never send it. See
     docs/architecture/duplicate-filename-upload-resolution.md."""
@@ -446,121 +518,83 @@ def upload_images(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Gallery not found")
 
     actions = duplicate_actions or {}
-    # Live filenames, loaded once, so "keep both" can pick the next free `_vN` — and a second same-name
-    # file *within this batch* bumps to `_v3` (we add each assigned name back into the set).
-    live_names = image_repo.live_filenames(db, gallery_id) if actions else set()
-
-    results = []
-    existing_count = image_repo.count_by_gallery(db, gallery_id)
-    image_cap = max_image_bytes or settings.max_upload_bytes
-    total_bytes = 0
-
-    for file in files:
-        # Detect the real format from the leading bytes — the browser content_type is unreliable
-        # (often empty/octet-stream) for TIFF/PSD/RAW. Peek the header, then rewind for the stream.
-        header = file.file.read(_HEADER_BYTES)
-        file.file.seek(0)
-        fmt = format_detect.detect_format(header, file.filename or "")
-        if fmt is None:
-            raise _unsupported_type(allowed_keys)
-        is_video = fmt.kind == "video"
-        if is_video and not allow_video:
-            raise CodedHTTPException(
-                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-                code="client_upload_video",
-                detail="Video upload is not available for client uploads — images only",
-            )
-        if allowed_keys is not None and fmt.key not in allowed_keys:
-            # The public path never reaches the PSD/TIFF/RAW decoders (Pillow plugins + LibRaw):
-            # they're the historically fuzz-rich ones and an anonymous visitor doesn't need them.
-            # (Exception: PSD/PSB/TIFF in a gallery the photographer opted into large files.)
-            raise _unsupported_type(allowed_keys)
-
-        mime = fmt.mime
-        # Per-format size ceiling: videos are stored as-is (large cap); large working documents
-        # (PSD/PSB/TIFF) get the multi-GB document cap on the admin path (and client uploads to a
-        # large-files gallery) — other client uploads keep their own small per-file cap
-        # (max_image_bytes is set → not None). Everything else = 300 MB.
-        if is_video:
-            size_cap = settings.max_video_bytes
-        elif max_image_bytes is None and fmt.key in _LARGE_DOCUMENT_KEYS:
-            size_cap = settings.max_document_bytes
-        else:
-            size_cap = image_cap
-        stored_filename = f"{uuid.uuid4()}{fmt.ext}"
-
+    incoming: list[_IncomingFile] = []
+    rejected: list[tuple[int, str, CodedHTTPException]] = []
+    for index, file in enumerate(files):
         # Folder uploads send a relative path as the filename (e.g. "shoot/IMG_1.jpg").
         # Keep only the base name so exports, ZIPs and copy-filenames never leak the path.
         # Handle both POSIX and Windows separators regardless of host OS.
-        original_filename = _basename(file.filename or stored_filename)
-
-        # Duplicate resolution (keyed by the true basename, before any rename):
-        #   skip      → don't upload this file at all
-        #   keep_both → rename the incoming file to the next free `_vN` (stored name is already unique)
-        #   replace   → overwrite the newest same-name photo in place after the bytes are saved
-        # A name not in the map keeps the legacy silent-append behaviour.
-        action = actions.get(original_filename)
+        name = _basename(file.filename)
+        action = actions.get(name)
         if action == "skip":
             continue
-        replace_target_name = original_filename
-        if action == "keep_both":
-            original_filename = _next_versioned_name(live_names, original_filename)
-            live_names.add(original_filename)
-
-        relative_path = f"{gallery_id}/original/{stored_filename}"
-
-        if min_free_bytes is not None:
-            _ensure_free_space(min_free_bytes + (file.size or 0))
-
-        _CHUNK = 1024 * 1024
-        file_size = 0
-        # Spool on the data volume (exports_dir is never backed up), not the container's /tmp:
-        # that may be a small tmpfs, and an 8 GB PSB shouldn't have to fit there first.
-        os.makedirs(settings.exports_dir, exist_ok=True)
-        tmp_fd, tmp_path = tempfile.mkstemp(dir=settings.exports_dir, prefix=".upload-")
         try:
-            with os.fdopen(tmp_fd, "wb") as out:
-                while chunk := file.file.read(_CHUNK):
-                    file_size += len(chunk)
-                    # Per-file cap, and (for client uploads) a per-request total so a single
-                    # request can't write unbounded attacker-controlled bytes to disk. Both abort
-                    # mid-stream before the chunk is written.
-                    if file_size > size_cap or (max_total_bytes and total_bytes + file_size > max_total_bytes):
-                        raise CodedHTTPException(
-                            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                            code="upload_too_large",
-                            detail="File exceeds maximum upload size",
-                        )
-                    out.write(chunk)
-            total_bytes += file_size
-            # No separate content/declared-type check: the format was derived from the bytes
-            # themselves (detect_format), so a spoofed extension can't smuggle a different type.
-            with open(tmp_path, "rb") as src:
-                storage.save(relative_path, src)
-        finally:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
+            incoming.append(_check_incoming(
+                file, name, action,
+                max_image_bytes=max_image_bytes, allow_video=allow_video, allowed_keys=allowed_keys,
+            ))
+        except CodedHTTPException as exc:
+            rejected.append((index, name, exc))
+    if rejected:
+        raise _refused(rejected)
 
-        if action == "replace":
-            matches = image_repo.live_by_filename(db, gallery_id, replace_target_name)
-            if matches:
-                image = _replace_in_place(
-                    db, matches, gallery_id, stored_filename,
-                    file_size=file_size, mime=mime, is_video=is_video, storage=storage,
-                )
-                results.append(UploadResponse(
-                    id=image.id,
-                    original_filename=image.original_filename,
-                    file_size=image.file_size,
-                    mime_type=image.mime_type,
-                    processing_status=image.processing_status,
-                    is_video=is_video,
-                ))
-                continue
-            # No live match (raced with a delete since the pre-flight) → fall through to a normal add.
+    total_bytes = sum(item.size for item in incoming)
+    # Client uploads: a per-request total, so one request can't bring unbounded bytes, and a free
+    # space reserve the request has to leave behind.
+    if max_total_bytes and total_bytes > max_total_bytes:
+        raise _too_large()
+    if min_free_bytes is not None:
+        _ensure_free_space(min_free_bytes + total_bytes)
 
+    # Live filenames, loaded once, so "keep both" can pick the next free `_vN` — and a second same-name
+    # file *within this batch* bumps to `_v3` (we add each assigned name back into the set).
+    live_names = image_repo.live_filenames(db, gallery_id) if actions else set()
+    return [
+        _store_incoming(
+            db, gallery_id, item, live_names, storage,
+            uploaded_by=uploaded_by, moderation_status=moderation_status,
+        )
+        for item in incoming
+    ]
+
+
+def _store_incoming(
+    db: Session,
+    gallery_id: str,
+    item: _IncomingFile,
+    live_names: set[str],
+    storage: StorageProvider,
+    *,
+    uploaded_by: str | None,
+    moderation_status: str,
+) -> UploadResponse:
+    """Save one checked file and its row, then queue its renditions."""
+    is_video = item.fmt.kind == "video"
+    stored_filename = f"{uuid.uuid4()}{item.fmt.ext}"
+    original_filename = item.original_filename or stored_filename
+
+    # Starlette already spooled the body on the data volume (see spool_dir); this is the one copy
+    # to its final place on the media volume.
+    storage.save(f"{gallery_id}/original/{stored_filename}", item.file.file)
+
+    # Duplicate resolution (keyed by the true basename, before any rename):
+    #   keep_both → rename the incoming file to the next free `_vN` (stored name is already unique)
+    #   replace   → overwrite the newest same-name photo in place
+    # A name not in the map keeps the legacy silent-append behaviour.
+    if item.action == "keep_both":
+        original_filename = _next_versioned_name(live_names, original_filename)
+        live_names.add(original_filename)
+    image = None
+    if item.action == "replace":
+        matches = image_repo.live_by_filename(db, gallery_id, original_filename)
+        # No live match (raced with a delete since the pre-flight) → fall through to a normal add.
+        if matches:
+            image = _replace_in_place(
+                db, matches, gallery_id, stored_filename,
+                file_size=item.size, mime=item.fmt.mime, is_video=is_video, storage=storage,
+            )
+
+    if image is None:
         # Videos need no Pillow pipeline — the browser renders its own poster, so the
         # row is "done" on arrival. Images stay "pending" until thumb/medium exist.
         image = image_repo.create(
@@ -569,9 +603,9 @@ def upload_images(
             gallery_id=gallery_id,
             original_filename=original_filename,
             stored_filename=stored_filename,
-            file_size=file_size,
-            mime_type=mime,
-            sort_order=existing_count + len(results),
+            file_size=item.size,
+            mime_type=item.fmt.mime,
+            sort_order=image_repo.append_position(gallery_id),
             processing_status="done" if is_video else "pending",
             # Videos are never embedded; mark them skipped up front so the index status is accurate
             # without waiting for a backfill pass. Images are indexed after their renditions exist.
@@ -581,20 +615,17 @@ def upload_images(
             moderation_status=moderation_status,
             created_at=datetime.now(timezone.utc),
         )
-
         if not is_video:
             submit_image_processing(image.id, gallery_id, stored_filename)
 
-        results.append(UploadResponse(
-            id=image.id,
-            original_filename=image.original_filename,
-            file_size=image.file_size,
-            mime_type=image.mime_type,
-            processing_status=image.processing_status,
-            is_video=is_video,
-        ))
-
-    return results
+    return UploadResponse(
+        id=image.id,
+        original_filename=image.original_filename,
+        file_size=image.file_size,
+        mime_type=image.mime_type,
+        processing_status=image.processing_status,
+        is_video=is_video,
+    )
 
 
 def client_upload_images(
@@ -684,15 +715,16 @@ def move_image(db: Session, image_id: str, target_gallery_id: str, storage: Stor
 
     src_gallery = image.gallery_id
     sf = image.stored_filename
-    for subdir in _IMAGE_SUBDIRS:
+    for subdir in IMAGE_SUBDIRS:
         src = f"{src_gallery}/{subdir}/{sf}"
         dst = f"{target_gallery_id}/{subdir}/{sf}"
         if storage.exists(src):
             storage.move(src, dst)
 
-    new_sort = len(image_repo.get_by_gallery(db, target_gallery_id))
     _detach_from_source_gallery(db, src_gallery, [image_id])
-    moved = image_repo.update_fields(db, image, gallery_id=target_gallery_id, sort_order=new_sort)
+    moved = image_repo.update_fields(
+        db, image, gallery_id=target_gallery_id, sort_order=image_repo.append_position(target_gallery_id)
+    )
     # Per-reviewer likes/votes are filtered by gallery_id, so they must follow the image to its new
     # gallery — otherwise the heart reads empty there while a stale like silently lingers.
     like_repo.reassign_gallery(db, image_id, target_gallery_id)
@@ -703,15 +735,15 @@ def move_image(db: Session, image_id: str, target_gallery_id: str, storage: Stor
 
 
 def copy_image_to_gallery(
-    db: Session, image: Image, target_gallery_id: str, storage: StorageProvider, sort_order: int
+    db: Session, image: Image, target_gallery_id: str, storage: StorageProvider
 ) -> Image:
-    """Duplicate an image (a new row + new files) into another gallery. Intrinsic metadata carries
-    over; feedback (flag/likes/uploader/moderation) is reset so the copy starts clean — comments,
-    annotations and votes are keyed by image id, so the new row simply has none."""
+    """Duplicate an image (a new row + new files) to the end of another gallery. Intrinsic metadata
+    carries over; feedback (flag/likes/uploader/moderation) is reset so the copy starts clean —
+    comments, annotations and votes are keyed by image id, so the new row simply has none."""
     src_gallery = image.gallery_id
     ext = os.path.splitext(image.stored_filename)[1]
     new_filename = f"{uuid.uuid4()}{ext}"
-    for subdir in _IMAGE_SUBDIRS:
+    for subdir in IMAGE_SUBDIRS:
         src = f"{src_gallery}/{subdir}/{image.stored_filename}"
         if storage.exists(src):
             storage.copy(src, f"{target_gallery_id}/{subdir}/{new_filename}")
@@ -735,7 +767,7 @@ def copy_image_to_gallery(
         is_video=image.is_video,
         video_poster_filename=image.video_poster_filename,
         processing_status="pending" if still_rendering else image.processing_status,
-        sort_order=sort_order,
+        sort_order=image_repo.append_position(target_gallery_id),
         # feedback intentionally reset (defaults): color_flag="none", likes=0,
         # uploaded_by=None, moderation_status="approved".
     )
@@ -768,20 +800,20 @@ def transfer_images(
     if not ordered:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No valid images to transfer")
 
-    base = image_repo.count_by_gallery(db, target_gallery_id)
     results: list[Image] = []
     if operation == "copy":
-        for offset, image in enumerate(ordered):
-            results.append(copy_image_to_gallery(db, image, target_gallery_id, storage, base + offset))
+        for image in ordered:
+            results.append(copy_image_to_gallery(db, image, target_gallery_id, storage))
         realtime_publish(target_gallery_id, "image")
         return results
 
     # Move: batch the row updates + like/vote reassignments and publish once per gallery —
     # per-image move_image() would re-count the target, commit three times and publish twice
     # for every image (O(n·m) on large transfers).
+    base = image_repo.next_position(db, target_gallery_id)
     for offset, image in enumerate(ordered):
         sf = image.stored_filename
-        for subdir in _IMAGE_SUBDIRS:
+        for subdir in IMAGE_SUBDIRS:
             src = f"{source_gallery_id}/{subdir}/{sf}"
             if storage.exists(src):
                 storage.move(src, f"{target_gallery_id}/{subdir}/{sf}")
@@ -850,12 +882,30 @@ def use_image_as_header(
 
 
 def delete_image(db: Session, image_id: str) -> None:
+    """Delete a photo (also how a pending client upload is rejected). The row stays, marked; the
+    files leave the public folders right away and are erased once the trash retention is over."""
     image = image_repo.get_by_id(db, image_id)
     if not image:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
     gallery_id = image.gallery_id
     image_repo.soft_delete(db, image)
+    trash_task.submit_sweep()
     realtime_publish(gallery_id, "image", image_id=image_id)
+
+
+def reprocess_image(db: Session, image_id: str) -> Image:
+    """Render a photo's previews again from its original: the way out for one that failed (the
+    process was killed, the disk was full, …). No-op for videos and photos already in the queue."""
+    image = image_repo.get_by_id(db, image_id)
+    if not image:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Image not found")
+    if image.is_video or image.processing_status == "pending":
+        return image
+    image = image_repo.update_fields(db, image, processing_status="pending", processing_attempts=0)
+    submit_image_processing(image.id, image.gallery_id, image.stored_filename)
+    db.refresh(image)
+    realtime_publish(image.gallery_id, "image", image_id=image_id)
+    return image
 
 
 def approve_image(db: Session, image_id: str) -> Image:

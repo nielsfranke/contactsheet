@@ -37,6 +37,14 @@ RAW_EXTS = {
 # Pillow-openable still extensions (used to route the rendition worker).
 _PILLOW_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".psd"}
 
+# Still images that share MP4's container ('ftyp' box): HEIC/HEIF, the iPhone's own photo format, and
+# AVIF. Nothing in the pipeline decodes them, so they are refused. Without this list they'd pass as
+# video and end up as a black player that never starts.
+_HEIF_BRANDS = {
+    b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"hevm", b"hevs",
+    b"mif1", b"msf1", b"avif", b"avis",
+}
+
 # Originals the ML sidecar (plain Pillow) cannot reliably read: camera RAW (not at all) and PSD
 # (only a fragile composite). For these, semantic-search indexing must use the generated JPEG
 # rendition instead of the original — see embed_task.
@@ -110,6 +118,8 @@ def detect_format(header: bytes, filename: str) -> Format | None:
         brand = h[8:12]
         if brand == b"crx ":
             return _raw(ext, ".cr3")
+        if brand in _HEIF_BRANDS:
+            return None
         if brand == b"qt  ":
             return Format("mov", ".mov", "video/quicktime", "video")
         return Format("mp4", ".mp4", "video/mp4", "video")
