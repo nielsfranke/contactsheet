@@ -5,10 +5,11 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { Trash2 } from "lucide-react";
+import { Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Anchor, AnchorPoint, Comment } from "@/lib/types";
 import type { LightboxTones } from "@/lib/lightbox-theme";
+import { fitStroke } from "@/lib/stroke";
 
 interface Props {
   /** The rendered <img> the marks are anchored to. The layer measures its content rect. */
@@ -23,7 +24,8 @@ interface Props {
   color: string;
   /** Stroke width (px) for a new freehand mark. */
   strokeWidth?: number;
-  onCreate: (anchor: Anchor, text: string) => void;
+  /** Save a mark; resolves to whether it was accepted. Drawing and text stay open until it was. */
+  onCreate: (anchor: Anchor, text: string) => Promise<boolean>;
   creating?: boolean;
   /** Stable mark number per comment id (shared with the comment list so labels match). */
   numbers?: Record<string, number>;
@@ -121,7 +123,8 @@ function useContentRect(
   return rect;
 }
 
-// Skip points closer than this (normalized) so a stroke stays well under the 1000-point cap.
+// Skip points closer than this (normalized): plenty for a smooth line. Long strokes are brought
+// under the server's point limit when the pen lifts (fitStroke).
 const SAMPLE_DIST = 0.004;
 
 /** The point a mark's number badge sits on (stroke start, or the vector corner). */
@@ -199,20 +202,22 @@ export function AnnotationLayer({
     const pts = stroke;
     setStroke(null);
     if (pts.length < 2) return; // a tap with no movement — ignore
-    setPending({ type: "freehand", points: pts, color, width: strokeWidth });
+    setPending({ type: "freehand", points: fitStroke(pts), color, width: strokeWidth });
+    setNote("");
+  }
+
+  function discard() {
+    setPending(null);
     setNote("");
   }
 
   function cancel() {
-    setPending(null);
-    setNote("");
+    if (!creating) discard(); // already on its way: too late to take it back
   }
 
-  function save() {
-    if (!pending || !note.trim()) return;
-    onCreate(pending, note.trim());
-    setPending(null);
-    setNote("");
+  async function save() {
+    if (!pending || !note.trim() || creating) return;
+    if (await onCreate(pending, note.trim())) discard();
   }
 
   if (!rect) {
@@ -446,6 +451,7 @@ export function AnnotationLayer({
               onChange={(e) => setNote(e.target.value)}
               placeholder={t("notePlaceholder")}
               maxLength={2000}
+              readOnly={creating}
               rows={3}
               className={`w-full resize-none rounded-md border ${tones.field} text-sm p-2 focus:outline-none focus:ring-2 focus:ring-ring`}
               onKeyDown={(e) => {
@@ -461,6 +467,7 @@ export function AnnotationLayer({
                 variant="ghost"
                 size="sm"
                 className={`h-7 text-xs px-3 ${tones.strong} ${tones.hoverBg} ${tones.hoverStrong}`}
+                disabled={creating}
                 onClick={cancel}
               >
                 {t("cancel")}
@@ -472,7 +479,7 @@ export function AnnotationLayer({
                 disabled={!note.trim() || creating}
                 onClick={save}
               >
-                {t("save")}
+                {creating ? <Loader2 size={12} className="animate-spin" aria-label={t("save")} /> : t("save")}
               </Button>
             </div>
           </div>

@@ -28,7 +28,10 @@ interface CollabSidebarProps {
   teamVoting: boolean;
   reviewerName: string | null;
   lightboxImages: ImageResponse[];
+  /** The photos are narrowed, by the toolbar's filters or an open collection: download just these. */
   filterActive: boolean;
+  /** The toolbar's filters alone — an open collection needn't be offered as a new collection. */
+  toolbarFiltered: boolean;
   onDownload: () => void;
   zip: ReturnType<typeof useGalleryZip>;
   collectionsEnabled: boolean;
@@ -54,7 +57,7 @@ interface CollabSidebarProps {
  */
 export function CollabSidebar({
   gallery, shareToken, galleryToken, collabMode, teamVoting, reviewerName,
-  lightboxImages, filterActive, onDownload, zip, collectionsEnabled, selection, collections,
+  lightboxImages, filterActive, toolbarFiltered, onDownload, zip, collectionsEnabled, selection, collections,
   activeCollection, setActiveCollection, onSaveSelection, onSaveFilter, onDeleteCollection, onRenameCollection,
   toolsOpen, setToolsOpen, canSwitchBack, onSwitchBack,
 }: CollabSidebarProps) {
@@ -245,7 +248,7 @@ export function CollabSidebar({
               </div>
             )}
 
-            {filterActive && (
+            {toolbarFiltered && (
               <Button
                 size="sm"
                 variant="outline"

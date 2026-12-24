@@ -52,6 +52,7 @@ export function GalleryCollabLayout({
     selection,
     lightboxImages,
     filterActive,
+    toolbarFiltered,
     collectionsEnabled,
     activeCollection,
     setActiveCollection,
@@ -97,6 +98,7 @@ export function GalleryCollabLayout({
         reviewerName={reviewerName}
         lightboxImages={lightboxImages}
         filterActive={filterActive}
+        toolbarFiltered={toolbarFiltered}
         onDownload={handleDownload}
         zip={zip}
         collectionsEnabled={collectionsEnabled}

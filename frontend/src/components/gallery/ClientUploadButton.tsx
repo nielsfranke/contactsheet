@@ -12,8 +12,11 @@ import { useReviewerStore } from "@/store/reviewer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useTranslations } from "next-intl";
-import { CLIENT_UPLOAD_EXT_ATTR, CLIENT_UPLOAD_LARGE_EXT_ATTR } from "@/hooks/useImageUpload";
+import { useErrorText } from "@/hooks/useErrorText";
+import { clientUploadRefusal, CLIENT_UPLOAD_EXT_ATTR, CLIENT_UPLOAD_LARGE_EXT_ATTR } from "@/hooks/useImageUpload";
+import { useReportRefused } from "@/hooks/useReportRefused";
 import { chunkByBytes, UPLOAD_CHUNK_TARGET_BYTES } from "@/lib/upload-chunks";
+import { uploadAccepted, type RefusedFile } from "@/lib/upload-refused";
 
 // Mirrors `image_service.CLIENT_UPLOAD_MAX_FILES` on the backend.
 const CLIENT_UPLOAD_BATCH = 50;
@@ -55,7 +58,8 @@ interface Props {
 export function ClientUploadButton({ shareToken, galleryToken, moderation, largeFiles, className }: Props) {
   const t = useTranslations("gallery.upload");
   const tc = useTranslations("common");
-  const te = useTranslations("errors");
+  const errorText = useErrorText();
+  const reportRefused = useReportRefused();
   const reviewerName = useReviewerStore((s) => s.name);
   const setName = useReviewerStore((s) => s.setName);
   const qc = useQueryClient();
@@ -86,9 +90,21 @@ export function ClientUploadButton({ shareToken, galleryToken, moderation, large
   }
 
   async function handleFiles(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
+    const picked = Array.from(e.target.files ?? []);
     e.target.value = ""; // allow re-selecting the same files later
-    if (files.length === 0) return;
+    if (picked.length === 0) return;
+
+    // The picker's `accept` is only a suggestion ("All files"), so sort out what can't work here.
+    const refused: RefusedFile[] = [];
+    const files = picked.filter((f) => {
+      const code = clientUploadRefusal(f, !!largeFiles);
+      if (code) refused.push({ name: f.name, code });
+      return !code;
+    });
+    if (files.length === 0) {
+      reportRefused(refused);
+      return;
+    }
 
     let n = 0;
     const reportAdded = (count: number) => {
@@ -123,26 +139,30 @@ export function ClientUploadButton({ shareToken, galleryToken, moderation, large
       let doneBytes = 0;
       for (const batch of batches) {
         const batchBytes = batch.reduce((sum, f) => sum + f.size, 0);
-        for (let attempt = 0; ; attempt++) {
-          try {
-            const uploaded = await api.public.uploadImages(
-              shareToken,
-              batch,
-              uploader,
-              galleryToken,
-              (p) => setPct(Math.round(((doneBytes + (batchBytes * p) / 100) / totalBytes) * 100)),
-              controller.signal,
-            );
-            n += uploaded.length;
-            break;
-          } catch (err) {
-            if (getErrorCode(err) !== "rate_limited" || attempt >= RATE_LIMIT_RETRIES) throw err;
-            await sleep(RATE_LIMIT_WAIT_MS, controller.signal);
+        const send = async (part: File[]) => {
+          for (let attempt = 0; ; attempt++) {
+            try {
+              return await api.public.uploadImages(
+                shareToken,
+                part,
+                uploader,
+                galleryToken,
+                (p) => setPct(Math.round(((doneBytes + (batchBytes * p) / 100) / totalBytes) * 100)),
+                controller.signal,
+              );
+            } catch (err) {
+              if (getErrorCode(err) !== "rate_limited" || attempt >= RATE_LIMIT_RETRIES) throw err;
+              await sleep(RATE_LIMIT_WAIT_MS, controller.signal);
+            }
           }
-        }
+        };
+        // One unusable file must not stop the rest: the server names it, the others go again.
+        const result = await uploadAccepted(batch, send);
+        n += result.stored.length;
+        refused.push(...result.refused);
         doneBytes += batchBytes;
       }
-      reportAdded(n);
+      if (n > 0) reportAdded(n);
     } catch (err) {
       // Earlier batches may already be saved — say so and show them, so a retry isn't a blind
       // re-upload of everything (which would duplicate those photos).
@@ -151,12 +171,10 @@ export function ClientUploadButton({ shareToken, galleryToken, moderation, large
         // User-initiated cancel — a quiet info toast, not an error.
         toast.info(t("cancelled"));
       } else {
-        // Localize known backend error codes; fall back to the raw English detail for unknown ones.
-        const code = getErrorCode(err);
-        const msg = code && te.has(code) ? te(code) : err instanceof Error ? err.message : t("failed");
-        toast.error(msg);
+        toast.error(errorText(err));
       }
     } finally {
+      reportRefused(refused);
       setUploading(false);
       setPct(0);
       abortRef.current = null;

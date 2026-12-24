@@ -3,14 +3,11 @@
 
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { ColorFlag, CollabFeatures, GridPresentation, ImageResponse, LayoutType } from "@/lib/types";
+import { memo, useCallback, useEffect, useMemo, useRef } from "react";
+import type { ColorFlag, CollabFeatures, GridPresentation, ImageResponse, LayoutType, Rating } from "@/lib/types";
 import { showsFlags, showsStars } from "@/lib/types";
-import { patchImageInLists } from "@/lib/image-cache";
-import { markOwnImageWrite } from "@/lib/realtime-refetch-guard";
+import { shownMarks, useImageMarks } from "@/hooks/useImageMarks";
 import { useLightboxStore, type LightboxIntent } from "@/store/lightbox";
-import { api } from "@/lib/api";
 import { GAP_PX, JUSTIFIED_ROW_HEIGHT, cornerRounding, gridSizes, imageAspect, previewSrcSet, withGalleryToken } from "@/lib/gridLayout";
 import { JustifiedGrid } from "@/components/JustifiedGrid";
 import { WindowedFixedGrid } from "@/components/WindowedFixedGrid";
@@ -126,6 +123,24 @@ export function PhotoGrid({
     (shift ? latest.current.onRangeSelect : latest.current.onToggleSelect)?.(imageId);
   }, []);
 
+  // Flags/stars: per reviewer in team voting, else shared — then a fresh pick shows at once, from
+  // the write still on its way (useImageMarks), and a refused one takes itself back with a message.
+  const { setMark, pending: pendingMarks } = useImageMarks({ shareToken, galleryToken });
+  const handleFlag = useCallback(
+    (imageId: string, flag: ColorFlag) => {
+      if (teamVoting && onVote) onVote(imageId, flag);
+      else setMark({ imageId, mark: { color_flag: flag } });
+    },
+    [teamVoting, onVote, setMark],
+  );
+  const handleRating = useCallback(
+    (imageId: string, rating: number) => {
+      if (teamVoting && onRatingVote) onRatingVote(imageId, rating);
+      else setMark({ imageId, mark: { rating: rating as Rating } });
+    },
+    [teamVoting, onRatingVote, setMark],
+  );
+
   // Keep an open lightbox on live data: refetches (flag saved, WS invalidation) must reach the
   // slides, or flags/likes/counts visually revert when navigating back. No dep array — the list is
   // re-derived every render and syncImages no-ops on identical content.
@@ -137,6 +152,7 @@ export function PhotoGrid({
   const rounded = cornerRounding(presentation.previewCorners);
 
   function tile(img: ImageResponse, aspectSquare: boolean, fixedHeight?: number) {
+    const shared = shownMarks(img, pendingMarks);
     return (
       <PhotoTile
         key={img.id}
@@ -153,10 +169,10 @@ export function PhotoGrid({
         shareToken={shareToken}
         galleryToken={galleryToken}
         teamVoting={teamVoting}
-        reviewerFlag={reviewerVotes[img.id] as ColorFlag | undefined}
-        onVote={onVote}
-        reviewerRating={reviewerRatings[img.id]}
-        onRatingVote={onRatingVote}
+        effectiveFlag={teamVoting ? ((reviewerVotes[img.id] as ColorFlag | undefined) ?? "none") : shared.flag}
+        onFlag={handleFlag}
+        effectiveRating={teamVoting ? (reviewerRatings[img.id] ?? 0) : shared.rating}
+        onRating={handleRating}
         liked={likedSet?.has(img.id) ?? false}
         onToggleLike={onToggleLike}
         features={features}
@@ -199,8 +215,7 @@ export function PhotoGrid({
 
 // Memoized: a gallery can mount hundreds of tiles, and without memo every parent re-render
 // (filter keystroke, selection change) re-renders them all. The callback props are identity-stable
-// (see PhotoGrid); data changes arrive as new `img` objects (React Query structural sharing), which
-// the render-time sync below picks up.
+// (see PhotoGrid); data changes arrive as new `img` objects (React Query structural sharing).
 const PhotoTile = memo(function PhotoTile({
   img,
   onOpen,
@@ -215,10 +230,10 @@ const PhotoTile = memo(function PhotoTile({
   shareToken,
   galleryToken,
   teamVoting = false,
-  reviewerFlag,
-  onVote,
-  reviewerRating,
-  onRatingVote,
+  effectiveFlag,
+  onFlag,
+  effectiveRating,
+  onRating,
   liked = false,
   onToggleLike,
   features,
@@ -242,10 +257,11 @@ const PhotoTile = memo(function PhotoTile({
   shareToken?: string;
   galleryToken?: string;
   teamVoting?: boolean;
-  reviewerFlag?: ColorFlag;
-  onVote?: (imageId: string, flag: string) => void;
-  reviewerRating?: number;
-  onRatingVote?: (imageId: string, rating: number) => void;
+  /** The flag / stars this viewer sees: their own in team voting, else the shared ones. */
+  effectiveFlag: ColorFlag;
+  onFlag: (imageId: string, flag: ColorFlag) => void;
+  effectiveRating: number;
+  onRating: (imageId: string, rating: number) => void;
   liked?: boolean;
   onToggleLike?: (imageId: string) => void;
   features: CollabFeatures;
@@ -257,31 +273,8 @@ const PhotoTile = memo(function PhotoTile({
   // Semantic flag names (Select/Reject/Maybe/Favourite) — same vocabulary as the lightbox, so the
   // flag means the same thing wherever the client meets it.
   const tf = useTranslations("gallery.lightbox.flagLabels");
-  const qc = useQueryClient();
-  const [localFlag, setLocalFlag] = useState<ColorFlag>(img.color_flag);
-  // Adopt the stored flag when it changes from outside this tile (e.g. set in the lightbox,
-  // or a live update from another reviewer) — render-time sync, React's alternative to a
-  // setState-in-effect. Keyed on the value, not img.id, since the same tile's flag mutates in
-  // place. An in-flight optimistic change is safe: img.color_flag only moves once the refetch
-  // lands, by which point it equals localFlag.
-  const [syncedFlag, setSyncedFlag] = useState<ColorFlag>(img.color_flag);
-  if (img.color_flag !== syncedFlag) {
-    setSyncedFlag(img.color_flag);
-    setLocalFlag(img.color_flag);
-  }
-
-  const effectiveFlag: ColorFlag = teamVoting ? (reviewerFlag ?? "none") : localFlag;
-
-  // Star rating mirrors the flag state exactly (optimistic local + render-time external sync).
   const starsUI = showsStars(features.ratingMode);
   const flagUI = showsFlags(features.ratingMode);
-  const [localRating, setLocalRating] = useState<number>(img.rating);
-  const [syncedRating, setSyncedRating] = useState<number>(img.rating);
-  if (img.rating !== syncedRating) {
-    setSyncedRating(img.rating);
-    setLocalRating(img.rating);
-  }
-  const effectiveRating = teamVoting ? (reviewerRating ?? 0) : localRating;
 
   // In team voting, likes/comments are hidden in favour of per-reviewer flags.
   const showFlags = features.colorFlags;
@@ -290,46 +283,6 @@ const PhotoTile = memo(function PhotoTile({
   const showAnnotate = features.annotations;
   const plainComments = img.comment_count - img.annotation_count;
   const showToolbar = collabMode && !!shareToken && (showFlags || showLikes || showComments || showAnnotate);
-
-  const flagMutation = useMutation({
-    mutationFn: (flag: ColorFlag) => {
-      if (!shareToken) throw new Error("no token");
-      return api.public.flagImage(shareToken, img.id, flag, galleryToken);
-    },
-    onMutate: (flag) => {
-      markOwnImageWrite(img.id);
-      setLocalFlag(flag);
-    },
-    onSuccess: (updated) => patchImageInLists(qc, ["public-images"], updated),
-    onError: () => setLocalFlag(img.color_flag),
-  });
-
-  function handleFlag(flagValue: ColorFlag) {
-    if (teamVoting && onVote) {
-      const next = effectiveFlag === flagValue ? "none" : flagValue;
-      onVote(img.id, next);
-    } else {
-      flagMutation.mutate(effectiveFlag === flagValue ? "none" : flagValue);
-    }
-  }
-
-  const ratingMutation = useMutation({
-    mutationFn: (rating: number) => {
-      if (!shareToken) throw new Error("no token");
-      return api.public.rateImage(shareToken, img.id, rating, galleryToken);
-    },
-    onMutate: (rating) => {
-      markOwnImageWrite(img.id);
-      setLocalRating(rating);
-    },
-    onSuccess: (updated) => patchImageInLists(qc, ["public-images"], updated),
-    onError: () => setLocalRating(img.rating),
-  });
-
-  function handleRating(value: number) {
-    if (teamVoting && onRatingVote) onRatingVote(img.id, value);
-    else ratingMutation.mutate(value);
-  }
 
   const activeFlagColor = FLAG_COLORS.find((f) => f.value === effectiveFlag);
   // `original_url` is only present when the gallery has downloads enabled (backend-gated),
@@ -449,7 +402,7 @@ const PhotoTile = memo(function PhotoTile({
                 {starsUI && (
                   <StarRating
                     value={effectiveRating}
-                    onChange={handleRating}
+                    onChange={(value) => onRating(img.id, value)}
                     size={18}
                     starClassName="text-amber-400 drop-shadow-[0_0_2px_rgba(0,0,0,0.7)]"
                     emptyClassName="text-white/50 drop-shadow-[0_0_2px_rgba(0,0,0,0.7)]"
@@ -460,8 +413,7 @@ const PhotoTile = memo(function PhotoTile({
                     {FLAG_COLORS.map((f) => (
                       <button
                         key={f.value}
-                        onClick={(e) => { e.stopPropagation(); handleFlag(f.value); }}
-                        disabled={!teamVoting && flagMutation.isPending}
+                        onClick={(e) => { e.stopPropagation(); onFlag(img.id, effectiveFlag === f.value ? "none" : f.value); }}
                         title={tf(f.value)}
                         aria-label={tf(f.value)}
                         aria-pressed={effectiveFlag === f.value}

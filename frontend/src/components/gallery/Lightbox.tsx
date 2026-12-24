@@ -19,15 +19,16 @@ import { lightboxTones } from "@/lib/lightbox-theme";
 import { formatExposure } from "@/lib/exif-format";
 import { previewSrcSet, withGalleryToken } from "@/lib/gridLayout";
 import { Icons } from "@/lib/ui-icons";
+import { toast } from "sonner";
+import { useErrorText } from "@/hooks/useErrorText";
+import { shownMarks, useImageMarks } from "@/hooks/useImageMarks";
 import { useLightboxKeys } from "./lightbox-keys";
 import { usePinchZoom } from "@/hooks/usePinchZoom";
 import { useZoomSlider } from "@/hooks/useZoomSlider";
 import { LightboxZoomControl } from "./LightboxZoomControl";
 import { photoSrc as resolvePhotoSrc, variantSrc as resolveVariantSrc } from "./lightbox-image-src";
-import type { Anchor, ColorFlag, CollabFeatures, LightboxBackdrop, LightboxZoomMax, Rating } from "@/lib/types";
+import type { Anchor, ColorFlag, CollabFeatures, Comment, LightboxBackdrop, LightboxZoomMax, Rating } from "@/lib/types";
 import { showsFlags, showsStars } from "@/lib/types";
-import { patchImageInLists } from "@/lib/image-cache";
-import { markOwnImageWrite } from "@/lib/realtime-refetch-guard";
 import {
   X,
   ChevronLeft,
@@ -77,7 +78,6 @@ interface Props {
   /** Image ids the current reviewer has liked (filled-when-mine heart). */
   likedSet?: Set<string>;
   onToggleLike?: (imageId: string) => void;
-  watermarkEnabled?: boolean;
   /** Instance/gallery high-res preview mode — drives the srcset width descriptors. */
   highRes?: boolean;
   features?: CollabFeatures;
@@ -110,7 +110,6 @@ export function Lightbox({
   onRatingVote,
   likedSet,
   onToggleLike,
-  watermarkEnabled = false,
   highRes = false,
   features = DEFAULT_FEATURES,
   showFilename = true,
@@ -127,6 +126,7 @@ export function Lightbox({
   const tc = useTranslations("common");
   const { images, currentIndex, close, next, prev, goTo, intent } = useLightboxStore();
   const qc = useQueryClient();
+  const errorText = useErrorText();
   const [showExif, setShowExif] = useState(false);
   const [showIptc, setShowIptc] = useState(false);
   // The lightbox mounts fresh on each open, so open-intent (e.g. a tile's comment pill) seeds the
@@ -148,7 +148,7 @@ export function Lightbox({
   const [annotating, setAnnotating] = useState(false);
   const [needName, setNeedName] = useState(false);
   const [hoveredAnno, setHoveredAnno] = useState<string | null>(null);
-  const [pendingDeleteAnno, setPendingDeleteAnno] = useState<string | null>(null);
+  const [pendingDeleteAnno, setPendingDeleteAnno] = useState<{ imageId: string; commentId: string } | null>(null);
   const [strokeWidth, setStrokeWidth] = useState<number>(3.5);
   const reviewerName = useReviewerStore((s) => s.name);
   // On phones (small viewport / coarse pointer) we serve the `small` rendition, not `medium`. With
@@ -294,11 +294,6 @@ export function Lightbox({
     onUpgrade: () => setZoomBoost(true),
   });
 
-  // Track local flag/likes optimistically; reset them when the lightbox moves to a
-  // different image. This is a render-time reset (React's recommended alternative to
-  // a setState-in-effect, which triggers cascading-render warnings).
-  const [localFlag, setLocalFlag] = useState<ColorFlag>(image?.color_flag ?? "none");
-  const [localRating, setLocalRating] = useState<number>(image?.rating ?? 0);
   // Plain instant swap between photos — no cross-fade (a fade between differently-shaped portrait/
   // landscape photos always looks off, and most pro galleries just hard-cut). The photo
   // paints over an always-present cached-thumbnail underlay (see the slide below) and decodes
@@ -307,79 +302,36 @@ export function Lightbox({
   const [syncedImageId, setSyncedImageId] = useState(image?.id);
   if (image?.id !== syncedImageId) {
     setSyncedImageId(image?.id);
-    setLocalFlag(image?.color_flag ?? "none");
-    setLocalRating(image?.rating ?? 0);
     setShowComments(false);
     setAnnotating(false);
     setHoveredAnno(null);
     setShowAnnotations(false);
     setZoomBoost(false);
   }
-  // Same photo, new server value (another reviewer flagged it → realtime refetch): follow it, the
-  // way the grid tile does — otherwise the open lightbox keeps the stale flag until you navigate.
-  const [syncedFlag, setSyncedFlag] = useState(image?.color_flag);
-  const [syncedRating, setSyncedRating] = useState(image?.rating);
-  if (image && image.color_flag !== syncedFlag) {
-    setSyncedFlag(image.color_flag);
-    setLocalFlag(image.color_flag);
-  }
-  if (image && image.rating !== syncedRating) {
-    setSyncedRating(image.rating);
-    setLocalRating(image.rating);
-  }
+  // Shared flags/stars: what was just picked shows at once and belongs to the photo it was picked
+  // for, also when the viewer has moved on before the server got it. Admin writes go through the
+  // authenticated image endpoint, public reviewers through the share-token one.
+  const { setMark, pending: pendingMarks } = useImageMarks({ adminGalleryId, shareToken, galleryToken });
+  const shared = shownMarks(image, pendingMarks);
 
   const effectiveFlag: ColorFlag = teamVoting
     ? ((reviewerVotes[image?.id ?? ""] as ColorFlag) ?? "none")
-    : localFlag;
-
-  const flagMutation = useMutation({
-    mutationFn: (flag: ColorFlag) => {
-      // Admin reviews via the authenticated image endpoint (no share token / gallery password);
-      // public collaboration reviewers go through the share-token endpoint.
-      if (adminGalleryId) return api.images.update(image.id, { color_flag: flag });
-      if (!shareToken) throw new Error("no token");
-      return api.public.flagImage(shareToken, image.id, flag, galleryToken);
-    },
-    onMutate: (flag) => {
-      markOwnImageWrite(image.id);
-      setLocalFlag(flag);
-    },
-    onSuccess: (updated) =>
-      patchImageInLists(qc, adminGalleryId ? ["gallery-images", adminGalleryId] : ["public-images"], updated),
-    onError: () => setLocalFlag(image.color_flag),
-  });
+    : shared.flag;
 
   function handleFlag(flagValue: ColorFlag) {
-    if (teamVoting && onVote) {
-      const next = effectiveFlag === flagValue ? "none" : flagValue;
-      onVote(image.id, next);
-    } else {
-      flagMutation.mutate(effectiveFlag === flagValue ? "none" : flagValue);
-    }
+    const next = effectiveFlag === flagValue ? "none" : flagValue;
+    if (teamVoting && onVote) onVote(image.id, next);
+    else setMark({ imageId: image.id, mark: { color_flag: next } });
   }
 
   const starsUI = showsStars(features.ratingMode);
   const flagUI = showsFlags(features.ratingMode);
   const bothUI = starsUI && flagUI;
-  const effectiveRating = teamVoting ? (reviewerRatings[image?.id ?? ""] ?? 0) : localRating;
-  const ratingMutation = useMutation({
-    mutationFn: (rating: number) => {
-      if (adminGalleryId) return api.images.update(image.id, { rating: rating as Rating });
-      if (!shareToken) throw new Error("no token");
-      return api.public.rateImage(shareToken, image.id, rating, galleryToken);
-    },
-    onMutate: (rating) => {
-      markOwnImageWrite(image.id);
-      setLocalRating(rating);
-    },
-    onSuccess: (updated) =>
-      patchImageInLists(qc, adminGalleryId ? ["gallery-images", adminGalleryId] : ["public-images"], updated),
-    onError: () => setLocalRating(image.rating),
-  });
+  const effectiveRating = teamVoting ? (reviewerRatings[image?.id ?? ""] ?? 0) : shared.rating;
 
   function handleRating(value: number) {
     if (teamVoting && onRatingVote) onRatingVote(image.id, value);
-    else ratingMutation.mutate(value);
+    else setMark({ imageId: image.id, mark: { rating: value as Rating } });
   }
 
   const liked = likedSet?.has(image?.id ?? "") ?? false;
@@ -387,11 +339,18 @@ export function Lightbox({
   // Annotations (anchored comment pins). Pins must render without the comment panel open, so the
   // lightbox loads comments itself — sharing CommentPanel's query key so the two stay in sync.
   const annotationsEnabled = features.annotations && (!!shareToken || !!adminGalleryId) && !image?.is_video;
-  const commentsQueryKey = adminGalleryId
-    ? ["admin-comments", adminGalleryId, image?.id]
-    : ["comments", shareToken, image?.id];
+  const commentsKey = (imageId: string | undefined) =>
+    adminGalleryId ? ["admin-comments", adminGalleryId, imageId] : ["comments", shareToken, imageId];
+  // The photo is an argument here too: like a flag, an annotation can wait for the connection and be
+  // sent when another photo is on screen.
+  function refreshComments(imageId: string) {
+    qc.invalidateQueries({ queryKey: commentsKey(imageId) });
+    qc.invalidateQueries({
+      queryKey: adminGalleryId ? ["gallery-images", adminGalleryId] : ["public-images", shareToken],
+    });
+  }
   const { data: lbComments = [], isSuccess: lbLoaded } = useQuery({
-    queryKey: commentsQueryKey,
+    queryKey: commentsKey(image?.id),
     queryFn: () =>
       adminGalleryId
         ? api.galleries.imageComments(adminGalleryId, image!.id)
@@ -419,16 +378,12 @@ export function Lightbox({
     : Math.max(0, (image?.comment_count ?? 0) - (image?.annotation_count ?? 0));
 
   const deleteAnnotation = useMutation({
-    mutationFn: (id: string) =>
+    mutationFn: ({ imageId, commentId }: { imageId: string; commentId: string }) =>
       adminGalleryId
-        ? api.galleries.deleteImageComment(adminGalleryId, image.id, id)
-        : api.public.deleteComment(shareToken!, image.id, id, reviewerName ?? "", galleryToken),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: commentsQueryKey });
-      qc.invalidateQueries({
-        queryKey: adminGalleryId ? ["gallery-images", adminGalleryId] : ["public-images", shareToken],
-      });
-    },
+        ? api.galleries.deleteImageComment(adminGalleryId, imageId, commentId)
+        : api.public.deleteComment(shareToken!, imageId, commentId, reviewerName ?? "", galleryToken),
+    onSuccess: (_gone, { imageId }) => refreshComments(imageId),
+    onError: (err) => toast.error(errorText(err)),
   });
 
   // Admin may delete any mark; a public viewer only their own (author matches their reviewer name).
@@ -444,16 +399,19 @@ export function Lightbox({
   }
 
   const addAnnotation = useMutation({
-    mutationFn: ({ anchor, text, name }: { anchor: Anchor; text: string; name: string }) =>
+    mutationFn: ({ imageId, anchor, text, name }: { imageId: string; anchor: Anchor; text: string; name: string }) =>
       adminGalleryId
-        ? api.galleries.addImageComment(adminGalleryId, image.id, { author_name: name, text, anchor })
-        : api.public.addComment(shareToken!, image.id, { author_name: name, text, anchor }, galleryToken),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: commentsQueryKey });
-      qc.invalidateQueries({
-        queryKey: adminGalleryId ? ["gallery-images", adminGalleryId] : ["public-images", shareToken],
-      });
+        ? api.galleries.addImageComment(adminGalleryId, imageId, { author_name: name, text, anchor })
+        : api.public.addComment(shareToken!, imageId, { author_name: name, text, anchor }, galleryToken),
+    onSuccess: (created, { imageId }) => {
+      // Put the mark in place now: the pen layer drops its own copy as soon as this is through.
+      // (A live refetch may have beaten us to it.)
+      qc.setQueryData<Comment[]>(commentsKey(imageId), (old) =>
+        old && !old.some((c) => c.id === created.id) ? [...old, created] : old,
+      );
+      refreshComments(imageId);
     },
+    onError: (err) => toast.error(errorText(err)),
   });
 
   function toggleAnnotate() {
@@ -473,26 +431,31 @@ export function Lightbox({
     setShowComments(true);
   }
 
-  function handleCreateAnnotation(anchor: Anchor, text: string) {
+  /** Resolves to whether the server took it — until then the pen layer keeps drawing and text. */
+  async function handleCreateAnnotation(anchor: Anchor, text: string): Promise<boolean> {
     if (!reviewerName) {
       setNeedName(true);
-      return;
+      return false;
     }
-    addAnnotation.mutate({ anchor, text, name: reviewerName });
+    try {
+      await addAnnotation.mutateAsync({ imageId: image.id, anchor, text, name: reviewerName });
+      return true;
+    } catch {
+      return false; // the mutation's onError has said why
+    }
   }
 
   useLightboxKeys({ close, next, prev });
 
-  // Resolve a rendition src — the watermark proxy when active (it has /small + /medium routes so the
-  // watermark is never bypassed), else the stored rendition. `small` is used on phones (see `compact`)
-  // and `medium` on desktop. Shared by the displayed photo, the swipe-peek neighbors, and the neighbor
-  // preloader effect below — declared here (above that effect) so it's never used before declaration.
+  // Resolve a rendition src. `small` is used on phones (see `compact`) and `medium` on desktop. Shared
+  // by the displayed photo, the swipe-peek neighbors, and the neighbor preloader effect below —
+  // declared here (above that effect) so it's never used before declaration.
   function variantSrc(im: (typeof images)[number], variant: "small" | "medium"): string {
-    return resolveVariantSrc(im, variant, { watermarkEnabled, shareToken, galleryToken });
+    return resolveVariantSrc(im, variant, galleryToken);
   }
   // The displayed source for a slide: small on phones, medium (+srcset) on desktop.
   function photoSrc(im: (typeof images)[number]): string {
-    return resolvePhotoSrc(im, compact, { watermarkEnabled, shareToken, galleryToken });
+    return resolvePhotoSrc(im, compact, galleryToken);
   }
 
   // Detect a phone-class device → serve `small` instead of `medium` (see `compact` above).
@@ -532,8 +495,8 @@ export function Lightbox({
         pre.src = variantSrc(im, "medium");
       }
     }
-    // variantSrc is a stable closure over watermarkEnabled/shareToken; excluded so the preloader
-    // doesn't re-run on every render.
+    // variantSrc is a stable closure over galleryToken; excluded so the preloader doesn't re-run on
+    // every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentIndex, images, highRes, compact]);
 
@@ -881,7 +844,7 @@ export function Lightbox({
             highlightId={hoveredAnno}
             onHover={handleAnnoHover}
             canDelete={canDeleteAnno}
-            onDelete={(id) => setPendingDeleteAnno(id)}
+            onDelete={(commentId) => setPendingDeleteAnno({ imageId: im.id, commentId })}
             tones={tones}
           />
         )}
@@ -1193,7 +1156,6 @@ export function Lightbox({
                   <button
                     key={f.value}
                     onClick={() => handleFlag(f.value)}
-                    disabled={!teamVoting && flagMutation.isPending}
                     title={t(`flagLabels.${f.value}`)}
                     aria-label={t(`flagLabels.${f.value}`)}
                     aria-pressed={effectiveFlag === f.value}

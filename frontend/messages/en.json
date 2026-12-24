@@ -66,10 +66,17 @@
       "scrollToPhotos": "Scroll to photos",
       "emptyGallery": "No images in this gallery yet.",
       "emptyFilter": "No images match the filter.",
+      "loadFailed": "The photos couldn't be loaded.",
+      "retry": "Try again",
       "collabHint": "Flag or like photos to share your selection.",
       "switchToReview": "Review photos",
       "backToShowcase": "Back to showcase",
       "upToParent": "Back to the parent gallery"
+    },
+    "unreachable": {
+      "title": "The gallery can't be loaded right now",
+      "body": "Your connection or the server isn't answering at the moment. It has nothing to do with your link. Please try again shortly.",
+      "retry": "Try again"
     },
     "collections": {
       "title": "Collections",
@@ -90,7 +97,6 @@
       "deleteConfirm": "Delete collection \"{name}\"?",
       "renameCollection": "Rename collection",
       "renamePrompt": "New collection name",
-      "actionFailed": "Couldn't update the collection",
       "clearFilter": "Clear filter",
       "show": "Show {name}",
       "by": "by {name}"
@@ -199,7 +205,6 @@
       "uploading": "Uploading… {pct}%",
       "added": "{count, plural, one {Added # photo} other {Added # photos}}",
       "addedPending": "{count, plural, one {# photo uploaded — awaiting the photographer's approval} other {# photos uploaded — awaiting the photographer's approval}}",
-      "failed": "Upload failed",
       "promptTitle": "Add your photos",
       "promptBody": "Enter your name so the photographer knows who uploaded them.",
       "yourName": "Your name",
@@ -747,7 +752,6 @@
       "cancelled": "Upload cancelled",
       "cancelledPartial": "Upload cancelled — {count} already uploaded",
       "partialFailed": "Uploaded {done} of {total} — the rest failed, please retry them",
-      "failed": "Upload failed",
       "busy": "An upload is still running — wait for it to finish before adding more files"
     }
   },
@@ -1334,6 +1338,13 @@
     "backup_format_unsupported": "This backup was made by a newer ContactSheet. Upgrade before restoring.",
     "maintenance": "A restore is in progress — please try again in a moment.",
     "instance_busy": "The instance is still busy (uploads or exports running). Wait for them to finish, then retry the restore.",
-    "gallery_token_required": "Your access to this gallery has expired — please enter the password again."
+    "gallery_token_required": "Your access to this gallery has expired — please enter the password again.",
+    "comments_disabled": "Comments are no longer enabled for this gallery.",
+    "watermark_unavailable": "The photos can't be shown right now because the watermark couldn't be applied. Please let the photographer know.",
+    "zip_selection_expired": "This download link has expired. Please start the download again from the gallery.",
+    "files_not_uploaded": "{count, plural, one {Not uploaded: {names}.} other {# files not uploaded: {names}.}} {reason}",
+    "network_error": "No connection to the server. Please check your internet connection and try again.",
+    "server_error": "The server isn't answering properly right now. Please try again in a moment.",
+    "unknown": "That didn't work. Please try again."
   }
 }

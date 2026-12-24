@@ -6,13 +6,14 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { api, getErrorCode } from "@/lib/api";
+import { api, isTemporaryError } from "@/lib/api";
 import { getGalleryToken, setGalleryToken } from "@/lib/auth";
 import { requiresPassword } from "@/lib/types";
 import { PasswordGate } from "@/components/gallery/PasswordGate";
 import { GalleryView } from "@/components/gallery/GalleryView";
 import { GalleryExpired } from "@/components/gallery/GalleryExpired";
 import { GalleryStatusScreen } from "@/components/gallery/GalleryStatusScreen";
+import { GalleryUnreachable } from "@/components/gallery/GalleryUnreachable";
 import { ImageOff, Loader2 } from "lucide-react";
 import { useTranslations } from "next-intl";
 
@@ -33,7 +34,9 @@ export default function PublicGalleryPage() {
     queryKey: ["public-gallery", share_token, galleryToken],
     queryFn: () => api.public.getGallery(share_token, galleryToken ?? undefined),
     enabled: tokenLoaded,
-    retry: false,
+    // "Unknown link" and "expired" are answers. A lost connection or a server that is just
+    // restarting isn't: ask again a few times before saying anything.
+    retry: (failures, err) => failures < 3 && isTemporaryError(err),
   });
 
   function handleAuthSuccess(jwt: string) {
@@ -50,8 +53,13 @@ export default function PublicGalleryPage() {
     );
   }
 
-  if (error && (getErrorCode(error) === "gallery_expired" || (error as { status?: number }).status === 410)) {
+  if (error && (error as { status?: number }).status === 410) {
     return <GalleryExpired />;
+  }
+
+  // Also without an error: offline, the request is on hold until the connection is back.
+  if (!data && (!error || isTemporaryError(error))) {
+    return <GalleryUnreachable onRetry={() => refetch()} />;
   }
 
   if (!data) {

@@ -66,10 +66,17 @@
       "scrollToPhotos": "Zu den Fotos scrollen",
       "emptyGallery": "Noch keine Bilder in dieser Galerie.",
       "emptyFilter": "Keine Bilder entsprechen dem Filter.",
+      "loadFailed": "Die Fotos konnten nicht geladen werden.",
+      "retry": "Erneut versuchen",
       "collabHint": "Markieren oder liken Sie Fotos, um Ihre Auswahl zu teilen.",
       "switchToReview": "Fotos bewerten",
       "backToShowcase": "Zurück zum Showcase",
       "upToParent": "Zurück zur übergeordneten Galerie"
+    },
+    "unreachable": {
+      "title": "Die Galerie lässt sich gerade nicht laden",
+      "body": "Die Verbindung oder der Server antwortet im Moment nicht. Am Link liegt es nicht. Bitte versuchen Sie es gleich noch einmal.",
+      "retry": "Erneut versuchen"
     },
     "collections": {
       "title": "Sammlungen",
@@ -90,7 +97,6 @@
       "deleteConfirm": "Sammlung „{name}“ löschen?",
       "renameCollection": "Sammlung umbenennen",
       "renamePrompt": "Neuer Sammlungsname",
-      "actionFailed": "Sammlung konnte nicht aktualisiert werden",
       "clearFilter": "Filter zurücksetzen",
       "show": "{name} anzeigen",
       "by": "von {name}"
@@ -199,7 +205,6 @@
       "uploading": "Wird hochgeladen… {pct}%",
       "added": "{count, plural, one {# Foto hinzugefügt} other {# Fotos hinzugefügt}}",
       "addedPending": "{count, plural, one {# Foto hochgeladen – wartet auf Freigabe durch den Fotografen} other {# Fotos hochgeladen – warten auf Freigabe durch den Fotografen}}",
-      "failed": "Upload fehlgeschlagen",
       "promptTitle": "Ihre Fotos hinzufügen",
       "promptBody": "Geben Sie Ihren Namen ein, damit der Fotograf weiß, wer sie hochgeladen hat.",
       "yourName": "Ihr Name",
@@ -747,7 +752,6 @@
       "cancelled": "Upload abgebrochen",
       "cancelledPartial": "Upload abgebrochen — {count} bereits hochgeladen",
       "partialFailed": "{done} von {total} hochgeladen — der Rest ist fehlgeschlagen, bitte erneut versuchen",
-      "failed": "Upload fehlgeschlagen",
       "busy": "Ein Upload läuft noch — bitte warten, bevor weitere Dateien hinzugefügt werden"
     }
   },
@@ -1334,6 +1338,13 @@
     "backup_format_unsupported": "Diese Sicherung wurde mit einer neueren ContactSheet-Version erstellt. Aktualisiere vor dem Wiederherstellen.",
     "maintenance": "Eine Wiederherstellung läuft gerade — bitte in einem Moment erneut versuchen.",
     "instance_busy": "Die Instanz ist noch beschäftigt (Uploads oder Exporte laufen). Bitte warten und die Wiederherstellung dann erneut starten.",
-    "gallery_token_required": "Der Zugang zu dieser Galerie ist abgelaufen — bitte das Passwort erneut eingeben."
+    "gallery_token_required": "Der Zugang zu dieser Galerie ist abgelaufen — bitte das Passwort erneut eingeben.",
+    "comments_disabled": "Kommentare sind für diese Galerie nicht mehr aktiviert.",
+    "watermark_unavailable": "Die Fotos können gerade nicht angezeigt werden, weil das Wasserzeichen fehlt. Bitte dem Fotografen Bescheid geben.",
+    "zip_selection_expired": "Dieser Download-Link ist abgelaufen. Bitte den Download in der Galerie neu starten.",
+    "files_not_uploaded": "{count, plural, one {Nicht hochgeladen: {names}.} other {# Dateien nicht hochgeladen: {names}.}} {reason}",
+    "network_error": "Keine Verbindung zum Server. Bitte die Internetverbindung prüfen und erneut versuchen.",
+    "server_error": "Der Server antwortet gerade nicht richtig. Bitte gleich noch einmal versuchen.",
+    "unknown": "Das hat nicht geklappt. Bitte erneut versuchen."
   }
 }

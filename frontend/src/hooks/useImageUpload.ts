@@ -7,6 +7,9 @@ import { useCallback, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import type { DuplicateAction } from "@/lib/types";
 import { chunkByBytes, UPLOAD_CHUNK_TARGET_BYTES } from "@/lib/upload-chunks";
+import { uploadAccepted, type RefusedFile } from "@/lib/upload-refused";
+import { useErrorText } from "./useErrorText";
+import { useReportRefused } from "./useReportRefused";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
@@ -82,6 +85,20 @@ export function isAcceptedMedia(f: File): boolean {
   );
 }
 
+/**
+ * Could the public client upload take this file, judging by its name and type? Keeps a wrong pick
+ * from being sent in vain; the server looks inside and has the last word.
+ */
+export function clientUploadRefusal(f: File, largeFiles: boolean): string | null {
+  if (isVideoFile(f)) return "client_upload_video";
+  const ext = extOf(f.name);
+  const accepted =
+    ACCEPTED_IMAGE_TYPES.includes(f.type) ||
+    CLIENT_UPLOAD_EXT.includes(ext) ||
+    (largeFiles && DOCUMENT_EXT.includes(ext));
+  return accepted ? null : "client_upload_unsupported_type";
+}
+
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
 function validateFiles(incoming: File[], t: Translate): File[] {
@@ -108,6 +125,8 @@ function validateFiles(incoming: File[], t: Translate): File[] {
  */
 export function useImageUpload(galleryId: string, onUploaded: () => void) {
   const t = useTranslations("admin.uploadToasts");
+  const errorText = useErrorText();
+  const reportRefused = useReportRefused();
   const inputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   // One batch at a time: a second drop mid-upload used to overwrite `abortRef` (Cancel then only
@@ -132,7 +151,7 @@ export function useImageUpload(galleryId: string, onUploaded: () => void) {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runBatch is defined below with the same deps
-    [galleryId, onUploaded, t],
+    [galleryId, onUploaded, t, errorText, reportRefused],
   );
 
   async function runBatch(incoming: File[]) {
@@ -183,22 +202,27 @@ export function useImageUpload(galleryId: string, onUploaded: () => void) {
       const totalBytes = files.reduce((sum, f) => sum + f.size, 0) || 1;
       let doneBytes = 0;
       let uploaded = 0;
+      const refused: RefusedFile[] = [];
       try {
         for (const chunk of chunks) {
           const chunkBytes = chunk.reduce((sum, f) => sum + f.size, 0);
-          await api.images.upload(
-            galleryId,
-            chunk,
-            (pct) => setProgress(Math.round(((doneBytes + (chunkBytes * pct) / 100) / totalBytes) * 100)),
-            controller.signal,
-            duplicateActions,
+          // One unusable file must not stop the rest: the server names it, the others go again.
+          const result = await uploadAccepted(chunk, (part) =>
+            api.images.upload(
+              galleryId,
+              part,
+              (pct) => setProgress(Math.round(((doneBytes + (chunkBytes * pct) / 100) / totalBytes) * 100)),
+              controller.signal,
+              duplicateActions,
+            ),
           );
+          refused.push(...result.refused);
           doneBytes += chunkBytes;
-          uploaded += chunk.length;
-          onUploaded(); // reveal each committed wave instead of making the user wait for the whole batch
+          uploaded += result.stored.length;
+          if (result.stored.length) onUploaded(); // reveal each committed wave instead of making the user wait for the whole batch
         }
         setProgress(100);
-        toast.success(t("uploaded", { count: uploaded }));
+        if (uploaded > 0) toast.success(t("uploaded", { count: uploaded }));
       } catch (err: unknown) {
         // User-initiated cancel (xhr.abort) — a quiet info toast, not an error.
         if (err && typeof err === "object" && "aborted" in err) {
@@ -209,9 +233,10 @@ export function useImageUpload(galleryId: string, onUploaded: () => void) {
           toast.error(t("partialFailed", { done: uploaded, total: files.length }));
           onUploaded();
         } else {
-          toast.error(err instanceof Error && err.message ? err.message : t("failed"));
+          toast.error(errorText(err));
         }
       } finally {
+        reportRefused(refused);
         setUploading(false);
         abortRef.current = null;
       }

@@ -4,9 +4,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useTranslations } from "next-intl";
-import { api, getErrorCode } from "@/lib/api";
+import { api } from "@/lib/api";
 import type { ZipJob } from "@/lib/types";
+import { useErrorText } from "./useErrorText";
 
 function triggerBrowserDownload(url: string) {
   const a = document.createElement("a");
@@ -95,11 +95,12 @@ function useZipBuilder(ops: ZipOps) {
 /** Public client gallery: ZIP via the streaming endpoint — one GET the browser downloads directly,
  *  no job/poll and no "preparing" wait. The browser's own download UI shows progress + ETA (the
  *  response carries a real Content-Length). Mirrors the {start, startImages, preparing, error}
- *  interface of the job-based builder so callers are unchanged. */
+ *  interface of the job-based builder; start/startImages also resolve to the error (or null), for
+ *  callers without a place that shows `error`. */
 export function useGalleryZip(shareToken: string, galleryToken?: string) {
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const t = useTranslations("errors");
+  const errorText = useErrorText();
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -108,28 +109,30 @@ export function useGalleryZip(shareToken: string, galleryToken?: string) {
     };
   }, []);
 
-  async function go(sel: { subs?: string[]; images?: string[] }, onSuccess?: () => void) {
+  async function go(sel: { subs?: string[]; images?: string[] }, onSuccess?: () => void): Promise<string | null> {
     setError(null);
     setPreparing(true);
     // A plain navigation can't recover from a non-2xx: the tab would show the JSON error instead
     // of the gallery (a 12 h token expired in a long-open tab, downloads switched off meanwhile).
-    // Check the gates first and keep the failure inside the dialog.
+    // Preparing the selection runs the same gates first and keeps the failure in the page.
+    let selection: string;
     try {
-      await api.public.zipCheck(shareToken, sel, galleryToken);
+      ({ selection } = await api.public.zipPrepare(shareToken, sel, galleryToken));
     } catch (e) {
-      if (!alive.current) return;
-      const code = getErrorCode(e);
-      setError(code && t.has(code) ? t(code) : (e as Error).message);
+      if (!alive.current) return null;
+      const message = errorText(e);
+      setError(message);
       setPreparing(false);
-      return;
+      return message;
     }
-    if (!alive.current) return;
-    triggerBrowserDownload(api.public.zipStreamUrl(shareToken, { ...sel, galleryToken }));
+    if (!alive.current) return null;
+    triggerBrowserDownload(api.public.zipStreamUrl(shareToken, selection, galleryToken));
     // The browser's download manager owns it from here; clear the transient button state.
     setTimeout(() => {
       if (alive.current) setPreparing(false);
     }, 1200);
     onSuccess?.();
+    return null;
   }
 
   function start(subIds: string[], onSuccess?: () => void) {

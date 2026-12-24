@@ -55,9 +55,22 @@ function handleUnauthorized(status: number): void {
   }
 }
 
+/** No answer at all (offline, connection dropped). `fetch` reports that as a TypeError whose text
+ *  depends on the browser ("Failed to fetch", "Load failed"), so it gets a code of its own. */
+function networkError(): Error {
+  return Object.assign(new Error("Network error"), { code: "network_error" });
+}
+
+async function send(path: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(`${API_BASE}${path}`, { credentials: "include", ...init });
+  } catch {
+    throw networkError();
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    credentials: "include",
+  const res = await send(path, {
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -88,7 +101,7 @@ function statusFallback(status: number, statusText: string): string {
 
 /** Multipart POST through fetch (no progress needed): same error shape + 401 handling as request(). */
 async function sendForm<T>(path: string, form: FormData): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, { method: "POST", credentials: "include", body: form });
+  const res = await send(path, { method: "POST", body: form });
   if (!res.ok) throw await apiError(res);
   return res.json();
 }
@@ -96,7 +109,7 @@ async function sendForm<T>(path: string, form: FormData): Promise<T> {
 /**
  * Shared promise wiring for the XHR upload paths (multipart + progress, where fetch won't do):
  * resolves parsed JSON, rejects with the same error shape as `request()` (message via
- * `errorDetail`, `status`, `code`), applies the admin 401 clear+redirect, and detaches the
+ * `errorDetail`, `status`, `code`, `body`), applies the admin 401 clear+redirect, and detaches the
  * external abort listener once the request settles so a long-lived AbortSignal doesn't
  * accumulate dead listeners across uploads.
  */
@@ -125,7 +138,7 @@ function sendXhr<T>(
     };
     xhr.onabort = () =>
       settle(() => reject(Object.assign(new Error("Upload cancelled"), { aborted: true })));
-    xhr.onerror = () => settle(() => reject(new Error("Network error")));
+    xhr.onerror = () => settle(() => reject(networkError()));
     xhr.onload = () =>
       settle(() => {
         if (xhr.status >= 200 && xhr.status < 300) {
@@ -150,6 +163,7 @@ function sendXhr<T>(
           Object.assign(new Error(errorDetail(body, statusFallback(xhr.status, xhr.statusText))), {
             status: xhr.status,
             code,
+            body,
           }),
         );
       });
@@ -174,10 +188,22 @@ export function getErrorCode(err: unknown): string | undefined {
     const code = (err as { body?: { code?: unknown } }).body?.code;
     if (typeof code === "string") return code;
     // The rate limiter (slowapi) returns a 429 with no detail/code — surface a stable code so
-    // callers can show a localized "slow down" message.
-    if ((err as { status?: unknown }).status === 429) return "rate_limited";
+    // callers can show a localized "slow down" message. Same for a server (or the proxy in front
+    // of one that is just restarting) that fails without telling why.
+    const status = (err as { status?: unknown }).status;
+    if (status === 429) return "rate_limited";
+    if (typeof status === "number" && status >= 500) return "server_error";
   }
   return undefined;
+}
+
+/**
+ * Worth another try: no answer at all, a server that is down or restarting, or the rate limit.
+ * Any other 4xx is a decision and will not change by asking again.
+ */
+export function isTemporaryError(err: unknown): boolean {
+  const status = (err as { status?: unknown } | null | undefined)?.status;
+  return typeof status !== "number" || status >= 500 || status === 429;
 }
 
 export const api = {
@@ -516,6 +542,8 @@ export const api = {
         body: JSON.stringify(data),
       }),
     delete: (id: string) => request<void>(`/api/images/${id}`, { method: "DELETE" }),
+    // Try a photo again whose previews could not be made.
+    reprocess: (id: string) => request<ImageResponse>(`/api/images/${id}/reprocess`, { method: "POST" }),
     move: (id: string, targetGalleryId: string) =>
       request<ImageResponse>(`/api/images/${id}/move`, {
         method: "POST",
@@ -644,34 +672,27 @@ export const api = {
         body: JSON.stringify({ reviewer_name: reviewerName, rating }),
         headers: authHeaders(galleryToken),
       }),
-    // Pre-flight for the streaming download: runs the same gates (token, downloads on, non-empty
-    // selection) and returns 204 — so a stale token or a disabled download surfaces as an error
-    // in the dialog instead of the browser navigating the gallery away to a JSON error page.
-    zipCheck: (
+    // Step 1 of a download: hand the selection over and get a short key for it. The ids can't ride
+    // in the download link itself — nginx refuses a URL from about 200 photos on. The server runs
+    // the same gates here as for the download (token, downloads on, non-empty selection), so a
+    // stale token surfaces as an error in the page instead of the browser navigating away to JSON.
+    // `images` left out = the whole gallery (plus `subs`).
+    zipPrepare: (
       token: string,
-      opts: { subs?: string[]; images?: string[] },
+      selection: { subs?: string[]; images?: string[] },
       galleryToken?: string,
-    ) => {
-      const p = new URLSearchParams();
-      if (opts.subs?.length) p.set("subs", opts.subs.join(","));
-      if (opts.images?.length) p.set("images", opts.images.join(","));
-      const qs = p.toString();
-      return request<void>(`/api/public/g/${token}/zip/check${qs ? `?${qs}` : ""}`, {
+    ) =>
+      request<{ selection: string }>(`/api/public/g/${token}/zip/check`, {
+        method: "POST",
+        body: JSON.stringify(selection),
         headers: authHeaders(galleryToken),
-      });
-    },
-    // Streaming download: one GET the browser navigates to — no job, no poll, no "preparing".
-    // The gallery JWT rides in ?token= because a navigation can't set an Authorization header.
-    zipStreamUrl: (
-      token: string,
-      opts: { subs?: string[]; images?: string[]; galleryToken?: string },
-    ) => {
-      const p = new URLSearchParams();
-      if (opts.subs?.length) p.set("subs", opts.subs.join(","));
-      if (opts.images?.length) p.set("images", opts.images.join(","));
-      if (opts.galleryToken) p.set("token", opts.galleryToken);
-      const qs = p.toString();
-      return `/api/public/g/${token}/zip/stream${qs ? `?${qs}` : ""}`;
+      }),
+    // Step 2: one GET the browser navigates to — no job, no poll, no "preparing". The gallery JWT
+    // rides in ?token= because a navigation can't set an Authorization header.
+    zipStreamUrl: (token: string, selection: string, galleryToken?: string) => {
+      const p = new URLSearchParams({ selection });
+      if (galleryToken) p.set("token", galleryToken);
+      return `/api/public/g/${token}/zip/stream?${p.toString()}`;
     },
   },
 
