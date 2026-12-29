@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { ToolbarBand } from "@/components/gallery/ToolbarBand";
 import { InputClearButton } from "@/components/chrome/InputClearButton";
 import { Icons } from "@/lib/ui-icons";
+import { useFlagLabel } from "@/components/chrome/FlagLabels";
 import { Search, Ban, MessageCircle, ArrowDownUp, X, SlidersHorizontal, ScanSearch, Loader2 } from "lucide-react";
 
 export type ToolbarSortKey = "manual" | "filename" | "date" | "captured" | "rating";
@@ -93,10 +94,7 @@ export function GalleryToolbar({
   features = { colorFlags: true, comments: true }, captureSortAvailable = true, className, search,
 }: Props) {
   const t = useTranslations("gallery.toolbar");
-  const tf = useTranslations("gallery.flags");
-  // Semantic flag names for the colour chips — the same vocabulary the lightbox and grid use, so
-  // "filter by Select" matches the action the client performed ("none" keeps its own label).
-  const tfl = useTranslations("gallery.lightbox.flagLabels");
+  const flagLabel = useFlagLabel();
   const ts = useTranslations("gallery.stars");
   const tc = useTranslations("common");
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -171,14 +169,35 @@ export function GalleryToolbar({
         <button
           key={c.value}
           onClick={() => toggleFlag(c.value)}
-          title={c.value === "none" ? tf("none") : tfl(c.value)}
-          aria-label={c.value === "none" ? tf("none") : tfl(c.value)}
+          title={flagLabel(c.value)}
+          aria-label={flagLabel(c.value)}
           aria-pressed={active}
           className={`${sizeCls} rounded-full flex items-center justify-center transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background ${c.bg} ${
             active ? "ring-2 ring-foreground/50 scale-110" : "opacity-40 hover:opacity-80"
           }`}
         >
           {c.value === "none" && <Ban size={11} className="text-background" />}
+        </button>
+      );
+    });
+
+  // With their names, for the phone's sheet: it lies on the legend, and there is no hover.
+  const namedFlagChips = () =>
+    FLAG_CHIPS.map((c) => {
+      const active = arrange.flagFilters.has(c.value);
+      return (
+        <button
+          key={c.value}
+          onClick={() => toggleFlag(c.value)}
+          aria-pressed={active}
+          className={`min-h-9 max-w-full rounded-2xl px-3 py-1.5 inline-flex items-center gap-2 text-left text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background ${
+            active ? "bg-primary/10 text-foreground ring-2 ring-primary" : "bg-muted text-foreground hover:bg-muted/70"
+          }`}
+        >
+          {c.value === "none"
+            ? <Ban size={14} className="shrink-0 text-muted-foreground" aria-hidden />
+            : <span className={`h-3.5 w-3.5 shrink-0 rounded-full ${c.bg}`} aria-hidden />}
+          <span className="min-w-0 wrap-anywhere">{flagLabel(c.value)}</span>
         </button>
       );
     });
@@ -426,7 +445,7 @@ export function GalleryToolbar({
             {features.colorFlags && flagUI && (
               <div className="space-y-2">
                 <p className="text-xs font-medium text-muted-foreground">{t("flagsLabel")}</p>
-                <div className="flex items-center gap-2 flex-wrap">{flagChips("w-8 h-8")}</div>
+                <div className="flex items-center gap-2 flex-wrap">{namedFlagChips()}</div>
               </div>
             )}
 

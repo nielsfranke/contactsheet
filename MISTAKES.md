@@ -3,6 +3,19 @@
 Log of what broke and why. The agent appends entries here (newest first) when it
 breaks something or is corrected. Repeat entries graduate into hard rules in CLAUDE.md.
 
+## 2026-12-29 — Settings that share one JSON column overwrote each other (caught before release)
+
+**What happened.** The four flag names were saved field by field, each request with all four built from
+the query cache. When one failed or two overlapped, names already typed were gone, and the page said
+"Saved" while requests were still waiting.
+
+**Root cause.** The cache is optimistic: it can show what was never stored, and a rollback takes later
+input with it. The new E2E test set the names through the API and never touched the fields.
+
+**Prevention.** Text that shares a column with other text stays in the form until the server has
+confirmed it, and every request carries all that is unconfirmed (`FlagNamesEditor`). Test a form
+through its fields, with one request failing and one held back.
+
 ## 2026-12-24 — The guards for marks lost marks themselves (caught before release)
 
 **What happened.** Two fixes for lost flags lost some of their own. One queue kept all marks in order,

@@ -57,6 +57,23 @@ class GalleryPreset(BaseModel):
     show_iptc: bool | None = None
 
 
+class FlagLabels(BaseModel):
+    """The photographer's own names for the color flags. A blank or missing one keeps the
+    translated built-in name. Plain text on one line, shown as typed in every language."""
+
+    model_config = {"extra": "forbid"}
+
+    green: str | None = Field(default=None, max_length=40)
+    red: str | None = Field(default=None, max_length=40)
+    yellow: str | None = Field(default=None, max_length=40)
+    blue: str | None = Field(default=None, max_length=40)
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _one_line(cls, v: object) -> object:
+        return (" ".join(v.split()) or None) if isinstance(v, str) else v
+
+
 class AdminGridView(BaseModel):
     """Override look for the admin photo grid (admin-only; never affects the public gallery).
 
@@ -122,6 +139,9 @@ class AppSettingsUpdate(BaseModel):
     auto_header_enabled: bool | None = None
     # Instance-wide rating style: color flags, 1–5 stars, or both side by side.
     rating_mode: Literal["flags", "stars", "both"] | None = None
+    # Object replaces all names; explicit null clears them (model_fields_set).
+    flag_labels: FlagLabels | None = None
+    flag_legend_enabled: bool | None = None
     # An object replaces the preset; explicit null clears it back to built-in defaults;
     # omitted = no change (distinguished via model_fields_set in the router).
     preset_presentation: GalleryPreset | None = None
@@ -204,6 +224,8 @@ class AppSettingsResponse(BaseModel):
     high_res_previews: bool = True
     auto_header_enabled: bool = False
     rating_mode: str = "flags"
+    flag_labels: dict[str, str] | None = None
+    flag_legend_enabled: bool = False
     preset_presentation: GalleryPreset | None = None
     preset_collaboration: GalleryPreset | None = None
     admin_grid_mode: str = "mirror"

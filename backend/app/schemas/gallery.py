@@ -349,6 +349,9 @@ class GalleryPublicResponse(BaseModel):
     lightbox_zoom_max: str = "400"
     # Instance-wide rating style: "flags" (color flags) | "stars" (1–5). Tells the client which to render.
     rating_mode: str = "flags"
+    # Instance-wide own names for the color flags; a missing color keeps its built-in name.
+    flag_labels: dict[str, str] | None = None
+    flag_legend_enabled: bool = False
     # Instance-wide default photo sort — the client gallery seeds its initial sort from this.
     default_sort: str = "captured"
     default_sort_dir: str = "asc"

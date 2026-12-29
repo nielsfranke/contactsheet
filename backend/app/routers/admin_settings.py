@@ -59,6 +59,8 @@ def _to_response(s) -> AppSettingsResponse:
         high_res_previews=s.high_res_previews,
         auto_header_enabled=s.auto_header_enabled,
         rating_mode=s.rating_mode,
+        flag_labels=s.flag_labels,
+        flag_legend_enabled=s.flag_legend_enabled,
         preset_presentation=s.preset_presentation,
         preset_collaboration=s.preset_collaboration,
         admin_grid_mode=s.admin_grid_mode,
@@ -134,6 +136,10 @@ def update_settings(
         if preset_field in body.model_fields_set:
             preset = getattr(body, preset_field)
             updates[preset_field] = preset.model_dump(exclude_none=True) if preset else None
+    # Own flag names: blank ones were dropped by the schema; none left = back to the built-in names.
+    if "flag_labels" in body.model_fields_set:
+        labels = body.flag_labels.model_dump(exclude_none=True) if body.flag_labels else None
+        updates["flag_labels"] = labels or None
     # Notifications: merge over stored so masked/blank channel URLs keep their stored credentials.
     if "notifications" in body.model_fields_set:
         if body.notifications is None:
@@ -147,7 +153,7 @@ def update_settings(
     if "semantic_search" in body.model_fields_set:
         updates["semantic_search"] = body.semantic_search.model_dump() if body.semantic_search else None
     # Admin-only view + footer scalars.
-    for field in ("admin_grid_mode", "overview_size", "overview_shape", "overview_spacing", "overview_corners", "overview_sort", "overview_sort_dir", "overview_mobile_layout", "overview_layout", "overview_mosaic", "gallery_sort", "gallery_sort_dir", "footer_enabled", "brand_display", "brand_font", "activity_ip_logging", "activity_ip_retention_days", "rating_mode", "auto_header_enabled", "support_link_enabled"):
+    for field in ("admin_grid_mode", "overview_size", "overview_shape", "overview_spacing", "overview_corners", "overview_sort", "overview_sort_dir", "overview_mobile_layout", "overview_layout", "overview_mosaic", "gallery_sort", "gallery_sort_dir", "footer_enabled", "brand_display", "brand_font", "activity_ip_logging", "activity_ip_retention_days", "rating_mode", "flag_legend_enabled", "auto_header_enabled", "support_link_enabled"):
         if getattr(body, field) is not None:
             updates[field] = getattr(body, field)
     resize_previews = (

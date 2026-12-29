@@ -798,6 +798,8 @@ def get_public_gallery(
         "lightbox_zoom_enabled": app_settings.lightbox_zoom_enabled,
         "lightbox_zoom_max": app_settings.lightbox_zoom_max,
         "rating_mode": app_settings.rating_mode,
+        "flag_labels": app_settings.flag_labels,
+        "flag_legend_enabled": app_settings.flag_legend_enabled,
         "default_sort": app_settings.gallery_sort,
         "default_sort_dir": app_settings.gallery_sort_dir,
         "header_image_url": _header_image_url(gallery, public=True),

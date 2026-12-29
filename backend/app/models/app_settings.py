@@ -71,6 +71,12 @@ class AppSettings(Base):
     # instance between the two; never both. Stars and flags are stored in separate columns so
     # switching is non-destructive.
     rating_mode: Mapped[str] = mapped_column(String(10), nullable=False, default="flags")
+    # The photographer's own names for the color flags, {"green": "…", …} (shape:
+    # schemas.settings.FlagLabels). A missing color keeps its translated built-in name; None = all
+    # do. Display only: the stored flag values never change.
+    flag_labels: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # A legend of the flag names above the photos of a review gallery.
+    flag_legend_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     # Default look & behaviour for newly created galleries, one preset per mode.
     # None = built-in model defaults; shape is validated by schemas.settings.GalleryPreset.

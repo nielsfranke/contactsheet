@@ -19,6 +19,8 @@ import { lightboxTones } from "@/lib/lightbox-theme";
 import { formatExposure } from "@/lib/exif-format";
 import { previewSrcSet, withGalleryToken } from "@/lib/gridLayout";
 import { isDoubleClick } from "@/lib/double-click";
+import { FLAG_COLORS } from "@/lib/flags";
+import { FlagLegend, useFlagLabel } from "@/components/chrome/FlagLabels";
 import { Icons } from "@/lib/ui-icons";
 import { toast } from "sonner";
 import { useErrorText } from "@/hooks/useErrorText";
@@ -46,6 +48,7 @@ import {
   Eye,
   EyeOff,
   Tags,
+  CircleHelp,
 } from "lucide-react";
 
 /** Default color for new annotation marks (a strong rose that reads on most photos). */
@@ -57,13 +60,6 @@ const STROKE_WIDTHS = [
   { key: "medium", px: 3.5, dot: 7 },
   { key: "thick", px: 6, dot: 11 },
 ] as const;
-
-const FLAG_COLORS: { value: ColorFlag; bg: string }[] = [
-  { value: "green",  bg: "bg-green-500" },
-  { value: "red",    bg: "bg-red-500" },
-  { value: "yellow", bg: "bg-yellow-400" },
-  { value: "blue",   bg: "bg-blue-400" },
-];
 
 interface Props {
   downloadsEnabled: boolean;
@@ -129,6 +125,8 @@ export function Lightbox({
   const { images, currentIndex, close, next, prev, goTo, intent } = useLightboxStore();
   const qc = useQueryClient();
   const errorText = useErrorText();
+  const flagLabel = useFlagLabel();
+  const [showLegend, setShowLegend] = useState(false);
   const [showExif, setShowExif] = useState(false);
   const [showIptc, setShowIptc] = useState(false);
   // The lightbox mounts fresh on each open, so open-intent (e.g. a tile's comment pill) seeds the
@@ -780,6 +778,10 @@ export function Lightbox({
   // Showcase framing: when the filename strip is the only bottom chrome (no collab toolbar, no
   // open panel), it stretches to the measured top-toolbar height (topBarH) so the photo sits in an
   // even frame top and bottom.
+  const legendOpen = showToolbar && flagsEnabled && flagUI && showLegend;
+  // A phone has no room for both: the legend takes the place of the comments (only hidden, so that
+  // a comment being typed stays).
+  const legendCovers = compact && legendOpen;
   const bottomBare =
     !showToolbar &&
     !sliderZoomEnabled &&
@@ -867,7 +869,7 @@ export function Lightbox({
           ((flagUI && effectiveFlag !== "none" && !!activeFlagColor) || (starsUI && effectiveRating > 0)) && (
           <div key="rating-badge" className="absolute top-3 right-16 z-30 flex items-center gap-1.5 pointer-events-none">
             {flagUI && effectiveFlag !== "none" && activeFlagColor && (
-              <div className={`w-4 h-4 rounded-full ring-2 ${light ? "ring-black/70" : "ring-white"} shadow-[0_0_3px_rgba(0,0,0,0.4)] ${activeFlagColor.bg}`} />
+              <div role="img" aria-label={flagLabel(effectiveFlag)} className={`w-4 h-4 rounded-full ring-2 ${light ? "ring-black/70" : "ring-white"} shadow-[0_0_3px_rgba(0,0,0,0.4)] ${activeFlagColor.bg}`} />
             )}
             {starsUI && effectiveRating > 0 && (
               <StarRating value={effectiveRating} size={15} emptyClassName={light ? "text-black/20" : "text-white/30"} />
@@ -899,8 +901,12 @@ export function Lightbox({
             <Button
               variant="ghost"
               size="sm"
-              className={`${muted} ${hoverStrong} ${showComments ? strong : ""}`}
+              className={`${muted} ${hoverStrong} ${showComments && !legendCovers ? strong : ""}`}
               onClick={() => {
+                if (legendCovers) {
+                  setShowLegend(false);
+                  if (showComments) return;
+                }
                 const next = !showComments;
                 setShowComments(next);
                 // Anchored comments list in the panel — reveal/hide their pen marks along with it
@@ -909,7 +915,7 @@ export function Lightbox({
               }}
               title={t("comments")}
               aria-label={t("comments")}
-              aria-pressed={showComments}
+              aria-pressed={showComments && !legendCovers}
             >
               <MessageCircle size={16} />
               {plainCommentCount > 0 && <span className="ml-1 text-sm">{plainCommentCount}</span>}
@@ -1152,6 +1158,9 @@ export function Lightbox({
       {/* Collaboration toolbar — hidden in immersive mode. Also hosts the desktop zoom control
           (right-aligned, same row as the flag/rating actions), so it renders in review contexts
           even when flags & likes are off. */}
+      {legendOpen && !immersive && (
+        <FlagLegend id="lightbox-flag-legend" className={`px-4 py-2.5 border-t ${borderTone} flex-shrink-0 max-h-[25dvh] overflow-y-auto ${strong}`} />
+      )}
       {(showToolbar || sliderZoomEnabled) && !immersive && (
         <div className={`flex flex-wrap items-center gap-3 px-4 py-2 border-t ${borderTone} flex-shrink-0`}>
           {/* "both" mode: flags left of stars; the text labels yield on phones so both control
@@ -1161,13 +1170,13 @@ export function Lightbox({
               <span className={`text-xs text-zinc-500 items-center gap-1 ${bothUI ? "hidden sm:flex" : "flex"}`}>
                 <Flag size={12} /> {t("flag")}
               </span>
-              <div className="flex items-center gap-2.5 sm:gap-1.5">
+              <div className={`flex items-center sm:gap-1.5 ${bothUI ? "gap-1.5" : "gap-2.5"}`}>
                 {FLAG_COLORS.map((f) => (
                   <button
                     key={f.value}
                     onClick={(e) => { if (!isDoubleClick(e)) handleFlag(f.value); }}
-                    title={t(`flagLabels.${f.value}`)}
-                    aria-label={t(`flagLabels.${f.value}`)}
+                    title={flagLabel(f.value)}
+                    aria-label={flagLabel(f.value)}
                     aria-pressed={effectiveFlag === f.value}
                     className={`h-9 w-9 sm:h-6 sm:w-6 rounded-full transition-all outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${light ? "focus-visible:ring-black/60 focus-visible:ring-offset-white" : "focus-visible:ring-white"} ${f.bg} ${
                       effectiveFlag === f.value
@@ -1176,6 +1185,17 @@ export function Lightbox({
                     }`}
                   />
                 ))}
+                {/* What the colors mean: there is no hover on a phone, so the names need a tap. */}
+                <button
+                  onClick={() => setShowLegend((v) => !v)}
+                  title={t("flagLegend")}
+                  aria-label={t("flagLegend")}
+                  aria-expanded={showLegend}
+                  aria-controls={showLegend ? "lightbox-flag-legend" : undefined}
+                  className={`flex h-9 w-7 sm:h-6 sm:w-6 items-center justify-center rounded ${showLegend ? strong : muted} ${hoverStrong} transition-colors outline-none focus-visible:ring-2 ${light ? "focus-visible:ring-black/60" : "focus-visible:ring-white"}`}
+                >
+                  <CircleHelp size={16} />
+                </button>
               </div>
             </>
           )}
@@ -1192,7 +1212,8 @@ export function Lightbox({
               />
             </>
           )}
-          <div className="flex-1" />
+          {/* Only with something to push to the right: its gap alone would wrap the stars on a phone. */}
+          {(likesEnabled || sliderZoomEnabled) && <div className="flex-1" />}
           {/* Like */}
           {likesEnabled && (
             <button
@@ -1219,16 +1240,18 @@ export function Lightbox({
 
       {/* Comment panel (toggled from the top toolbar; works in admin + collaboration) */}
       {showCommentToggle && showComments && !immersive && (
-        <CommentPanel
-          imageId={image.id}
-          shareToken={shareToken}
-          galleryToken={galleryToken}
-          adminGalleryId={adminGalleryId}
-          annoNumbers={annoNumbers}
-          hoveredId={hoveredAnno}
-          onHover={handleAnnoHover}
-          tones={tones}
-        />
+        <div className={legendCovers ? "hidden" : "contents"}>
+          <CommentPanel
+            imageId={image.id}
+            shareToken={shareToken}
+            galleryToken={galleryToken}
+            adminGalleryId={adminGalleryId}
+            annoNumbers={annoNumbers}
+            hoveredId={hoveredAnno}
+            onHover={handleAnnoHover}
+            tones={tones}
+          />
+        </div>
       )}
 
       {/* EXIF panel */}

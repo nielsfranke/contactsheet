@@ -23,7 +23,8 @@ import {
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
-import type { Activity } from "@/lib/types";
+import { useFlagLabel } from "@/components/chrome/FlagLabels";
+import type { Activity, ColorFlag } from "@/lib/types";
 
 const ACTION_ICONS: Record<string, React.ReactNode> = {
   flagged: <Flag size={13} />,
@@ -56,8 +57,9 @@ const FLAG_WORDS = ["green", "red", "yellow", "blue"];
 
 function ActionLabel({ action, meta }: { action: string; meta: Record<string, unknown> | null }) {
   const t = useTranslations("admin.activity");
-  const tfl = useTranslations("gallery.lightbox.flagLabels");
+  const flagLabel = useFlagLabel();
   const flag = meta?.flag as string | undefined;
+  if (action === "flagged" && flag === "none") return <span>{t("flagRemoved")}</span>;
   if (action === "flagged" && flag) {
     // Same vocabulary as the photo tiles and the lightbox (Select / Reject / …), with the colour as
     // a dot — coloured *text* (green-400 on paper white) failed contrast, and meant a second name.
@@ -71,9 +73,9 @@ function ActionLabel({ action, meta }: { action: string; meta: Record<string, un
     return (
       <span>
         {t("actions.flagged")}{" "}
-        <span className="inline-flex items-center gap-1 text-foreground">
-          {known && <span className={`inline-block h-2 w-2 rounded-full ${dots[flag]}`} aria-hidden />}
-          {known ? tfl(flag) : flag}
+        <span className="text-foreground wrap-anywhere">
+          {known && <span className={`mr-1 inline-block h-2 w-2 rounded-full ${dots[flag]}`} aria-hidden />}
+          {known ? flagLabel(flag as ColorFlag) : flag}
         </span>
       </span>
     );

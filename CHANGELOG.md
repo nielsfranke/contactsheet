@@ -12,6 +12,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Migration 0055.
+
+### Added
+
+- **Your own names for the color flags** (Settings → Gallery defaults → Rating style), e.g. "Selected
+  for delivery" for green. They apply to every gallery and show up wherever a flag has a name:
+  buttons, filters, groups, activity and analytics. An empty field keeps the built-in, translated
+  name. Only the wording changes: stored flags, exports and the Lightroom plugin are the same as
+  before. The API still reads and writes the flags by color; settings and public gallery now also
+  carry `flag_labels` and `flag_legend_enabled`. (#77)
+- **Clients see what the colors mean.** The photo viewer has a "?" next to the flag buttons, and a
+  legend above the photos of review galleries can be switched on (Settings → Gallery defaults →
+  Rating style; off by default). On phones the names were not
+  visible anywhere until now. The phone's filter sheet names them too.
+
+### Changed
+
+- **The team voting summary counts every color,** not just green with a check mark: what green
+  stands for is up to you.
+- Screen readers now announce the flag dot on a photo.
+- The team voting summary only shows what is in use: no flags with "stars only", and vice versa.
+
+### Fixed
+
+- **Settings say "Saved" after the last of several changes, not after the first.** Closing the page
+  before that now asks, and a switch the server refused goes back to what is stored.
+- The activity log says "removed a flag" instead of "flagged none".
+
 ## [1.15.0] - 2026-12-24
 
 The result of a full review of code and operation. Migration 0054.

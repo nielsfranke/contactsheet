@@ -5,7 +5,7 @@
 
 import { useTranslations } from "next-intl";
 import Link from "next/link";
-import type { GalleryPublicResponse, ImageResponse } from "@/lib/types";
+import type { ColorFlag, GalleryPublicResponse, ImageResponse } from "@/lib/types";
 import { PhotoGrid } from "./PhotoGrid";
 import { GalleryFooter } from "./GalleryFooter";
 import { GalleryLegalStrip } from "./GalleryLegalStrip";
@@ -20,6 +20,8 @@ import { useGalleryView } from "./useGalleryView";
 import { GalleryCollabLayout } from "./GalleryCollabLayout";
 import { GalleryPresentationLayout } from "./GalleryPresentationLayout";
 import { CoverPlaceholder } from "@/components/chrome/CoverPlaceholder";
+import { FlagLabelsProvider, FlagLegend, useFlagLabel } from "@/components/chrome/FlagLabels";
+import { showsFlags } from "@/lib/types";
 import { Loader2 } from "lucide-react";
 
 interface Props {
@@ -47,8 +49,17 @@ function GridNotice({
   );
 }
 
-export function GalleryView({ gallery, shareToken, galleryToken }: Props) {
+export function GalleryView(props: Props) {
+  return (
+    <FlagLabelsProvider labels={props.gallery.flag_labels}>
+      <GalleryViewContent {...props} />
+    </FlagLabelsProvider>
+  );
+}
+
+function GalleryViewContent({ gallery, shareToken, galleryToken }: Props) {
   const t = useTranslations("gallery");
+  const flagLabel = useFlagLabel();
   const vm = useGalleryView(gallery, shareToken, galleryToken);
   const {
     collabMode,
@@ -118,6 +129,12 @@ export function GalleryView({ gallery, shareToken, galleryToken }: Props) {
     );
   }
 
+  // What the flag colors mean, above the photos, if the photographer wants it there: the names on the buttons are tooltips, which a
+  // phone doesn't have.
+  const flagLegend = gallery.flag_legend_enabled && features.colorFlags && showsFlags(features.ratingMode) && !isContainer && rawImages.length > 0
+    ? <FlagLegend className="text-muted-foreground" />
+    : null;
+
   const photoGrid = isContainer ? null : imagesFailed ? (
     <GridNotice text={t("view.loadFailed")} action={t("view.retry")} onAction={vm.retryImages} bright={bright} />
   ) : filteredSorted.length === 0 ? (
@@ -130,10 +147,10 @@ export function GalleryView({ gallery, shareToken, galleryToken }: Props) {
     <div className="space-y-8">
       {groups.map((g) => (
         <section key={g.key}>
-          <h3 className={`text-xs font-medium uppercase tracking-wide mb-2 ${bright ? "text-zinc-500" : "text-zinc-500"}`}>
+          <h3 className={`text-xs font-medium uppercase tracking-wide wrap-anywhere mb-2 ${bright ? "text-zinc-500" : "text-zinc-500"}`}>
             {g.key.startsWith("rating:")
               ? (g.key === "rating:0" ? t("stars.unrated") : t("stars.nStars", { count: Number(g.key.slice(7)) }))
-              : g.key === "none" ? t("flags.none") : t(`lightbox.flagLabels.${g.key}`)} <span className="opacity-60">({g.images.length})</span>
+              : flagLabel(g.key as ColorFlag)} <span className="opacity-60">({g.images.length})</span>
           </h3>
           {renderGrid(g.images)}
         </section>
@@ -244,6 +261,7 @@ export function GalleryView({ gallery, shareToken, galleryToken }: Props) {
           upNav={upNav}
           breadcrumb={breadcrumb}
           subGalleryCards={subGalleryCards}
+          flagLegend={flagLegend}
           photoGrid={photoGrid}
           galleryFooter={galleryFooter}
         />

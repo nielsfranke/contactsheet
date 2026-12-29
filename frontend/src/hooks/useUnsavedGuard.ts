@@ -15,6 +15,18 @@ const LATE_AFTER_MS = 4000;
 /** The admin's session ran out and the page is on its way to the login: nothing left to save here. */
 const isLeavingToLogin = () => window.location.pathname.startsWith("/admin") && !isAuthenticated();
 
+/** Closing or reloading the page asks first, as long as `unsaved`. */
+export function useAskBeforeClose(unsaved: boolean) {
+  useEffect(() => {
+    if (!unsaved) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      if (!isLeavingToLogin()) e.preventDefault();
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [unsaved]);
+}
+
 /**
  * Keeps marks and comments from getting lost with the page. While one of them has not reached the
  * server (no connection, a slow line, a server that is just restarting), closing the tab asks first.
@@ -29,14 +41,7 @@ export function useUnsavedGuard(): boolean {
   const unsaved = since.length > 0;
   const oldest = Math.min(...since); // Infinity when there is none
 
-  useEffect(() => {
-    if (!unsaved) return;
-    const ask = (e: BeforeUnloadEvent) => {
-      if (!isLeavingToLogin()) e.preventDefault();
-    };
-    window.addEventListener("beforeunload", ask);
-    return () => window.removeEventListener("beforeunload", ask);
-  }, [unsaved]);
+  useAskBeforeClose(unsaved);
 
   // Once it has taken long it stays so until all is saved: a notice that comes and goes helps nobody.
   const [late, setLate] = useState(false);

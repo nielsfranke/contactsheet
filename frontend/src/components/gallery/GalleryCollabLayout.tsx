@@ -21,6 +21,7 @@ export function GalleryCollabLayout({
   upNav,
   breadcrumb,
   subGalleryCards,
+  flagLegend,
   photoGrid,
   galleryFooter,
 }: {
@@ -28,6 +29,7 @@ export function GalleryCollabLayout({
   upNav: ReactNode;
   breadcrumb: ReactNode;
   subGalleryCards: ReactNode;
+  flagLegend: ReactNode;
   photoGrid: ReactNode;
   galleryFooter: ReactNode;
 }) {
@@ -155,6 +157,7 @@ export function GalleryCollabLayout({
         <main ref={photosRef} className="p-4 space-y-5">
           {breadcrumb}
           {subGalleryCards}
+          {flagLegend}
           {photoGrid}
           {galleryFooter}
         </main>

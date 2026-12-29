@@ -200,6 +200,7 @@ Migrations live in `backend/alembic/versions/`. Always create a new file — nev
 0052 — galleries.admin_seen_at ("new client activity" marker)
 0053 — ix_images_live covering index (tree image counts + auto covers)
 0054 — trash + resumable rendering: files_trashed_at on galleries/images, images.processing_attempts; expiry dates stored as midnight UTC → end of that day
+0055 — own names for the color flags: app_settings.flag_labels JSON + flag_legend_enabled (legend above the photos, off by default)
 ```
 
 ## Feature invariants
@@ -335,6 +336,7 @@ Key non-obvious constraints — full details in `docs/architecture/`.
 ### Rating style: flags, stars, or both (`app_settings.rating_mode`)
 - Instance-wide switch — `"flags"` (default) shows color flags, `"stars"` shows 1–5 stars, `"both"` shows the two side by side (independent values, Lightroom-style). `color_flags_enabled` is the generic per-gallery "ratings enabled" gate in every mode (kept its name to avoid churning the cascade/preset field lists).
 - **Non-destructive & no conversion.** Stars live in their own columns (`images.rating`, `image_votes.rating`) beside the flag columns; switching modes only changes what's rendered — neither system is converted or cleared. Shared star = `images.rating`; per-reviewer star (team voting) = `image_votes.rating` (one row holds both a reviewer's flag and star). The endpoints are never mode-gated, which is why `"both"` is a pure rendering change (`showsFlags`/`showsStars` in `lib/types.ts`). See `docs/architecture/star-ratings.md` + `docs/architecture/rating-mode-both.md`.
+- **Flag names come only from `useFlagLabel()`** (`components/chrome/FlagLabels.tsx`): the photographer's own (`app_settings.flag_labels`, instance-wide), else the translated built-in one. Display only, the stored values stay `green`/`red`/`yellow`/`blue`; no UI may assume that green means "yes". See `docs/architecture/flag-labels.md`.
 - Public shared rating: `POST /api/public/g/{share_token}/images/{image_id}/rate` (sibling to `/flag`); per-reviewer rides the same `/vote` endpoint (`vote_repo.upsert` writes only the field sent).
 
 ### PWA icons

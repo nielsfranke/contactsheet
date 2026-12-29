@@ -14,6 +14,8 @@ import { previewSrcSet } from "@/lib/gridLayout";
 import { cn } from "@/lib/utils";
 import { AlertCircle, Loader2, Trash2, Ban, MoreVertical, Frame, Image as ImageIcon, FolderInput, UploadCloud, Check, Clock, Layers, RotateCw } from "lucide-react";
 import { isDoubleClick } from "@/lib/double-click";
+import { FLAG_COLORS } from "@/lib/flags";
+import { useFlagLabel } from "@/components/chrome/FlagLabels";
 import { Icons } from "@/lib/ui-icons";
 import { OverlayPill, overlayPillVariants } from "@/components/chrome/OverlayPill";
 import { MediaBadge } from "@/components/chrome/MediaBadge";
@@ -26,13 +28,6 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import type { CardProps } from "./admin-grid-types";
-
-const FLAG_COLORS: { value: ColorFlag; bg: string }[] = [
-  { value: "green",  bg: "bg-green-500" },
-  { value: "red",    bg: "bg-red-500" },
-  { value: "yellow", bg: "bg-yellow-400" },
-  { value: "blue",   bg: "bg-blue-400" },
-];
 
 const FLAG_BG: Record<ColorFlag, string> = {
   none:   "",
@@ -48,9 +43,7 @@ export function AdminTile({
   selectionMode, isSelected, onToggleSelect, onRangeSelect,
 }: { img: ImageResponse; aspectSquare: boolean; fixedHeight?: number; sizes?: string; dragProps?: Record<string, unknown> } & CardProps) {
   const t = useTranslations("admin.imageGrid");
-  // Semantic flag names (Select/Reject/Maybe/Favourite) — the shared vocabulary of the lightbox,
-  // client grid, and toolbar; the admin sees the same meaning the client set.
-  const tflag = useTranslations("gallery.lightbox.flagLabels");
+  const flagLabel = useFlagLabel();
   const qc = useQueryClient();
   const errorText = useErrorText();
   const starsUI = showsStars(ratingMode);
@@ -198,7 +191,7 @@ export function AdminTile({
         {((flagUI && shownFlag !== "none") || (starsUI && shownRating > 0)) && (
           <div className="absolute top-2 right-2 flex items-center gap-1.5 pointer-events-none group-hover:opacity-0 transition-opacity">
             {flagUI && shownFlag !== "none" && (
-              <div className={cn("w-3.5 h-3.5 rounded-full ring-2 ring-white shadow-[0_0_3px_rgba(0,0,0,0.6)]", FLAG_BG[shownFlag])} />
+              <div role="img" aria-label={flagLabel(shownFlag)} className={cn("w-3.5 h-3.5 rounded-full ring-2 ring-white shadow-[0_0_3px_rgba(0,0,0,0.6)]", FLAG_BG[shownFlag])} />
             )}
             {starsUI && shownRating > 0 && (
               <StarRating
@@ -348,8 +341,8 @@ export function AdminTile({
                         e.stopPropagation();
                         if (!isDoubleClick(e)) setFlag(shownFlag === f.value ? "none" : f.value);
                       }}
-                      title={tflag(f.value)}
-                      aria-label={tflag(f.value)}
+                      title={flagLabel(f.value)}
+                      aria-label={flagLabel(f.value)}
                       aria-pressed={shownFlag === f.value}
                       className={`w-5 h-5 rounded-full transition-all outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-1 focus-visible:ring-offset-black/40 ${f.bg} ${
                         shownFlag === f.value ? "opacity-100 ring-2 ring-white/70 scale-110" : "opacity-60 hover:opacity-100"

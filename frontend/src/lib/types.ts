@@ -37,6 +37,9 @@ export const DEFAULT_WATERMARK: WatermarkSettings = {
 
 /** Display names for the modes: `useModeLabels()` (lib/mode-labels.ts) — translatable. */
 export type ColorFlag = "none" | "green" | "red" | "yellow" | "blue";
+export type FlagColor = Exclude<ColorFlag, "none">;
+/** The photographer's own flag names (app_settings.flag_labels); a missing one = built-in name. */
+export type FlagLabels = Partial<Record<FlagColor, string>>;
 // Desktop review-lightbox zoom ceiling: fit-relative percent, or "original" = the photo's 1:1 size.
 export type LightboxZoomMax = "200" | "300" | "400" | "original";
 // Instance-wide rating style (app_settings.rating_mode). "both" shows flags and stars side by side.
@@ -153,6 +156,8 @@ export interface GalleryPublicResponse extends GallerySettings {
   lightbox_zoom_enabled: boolean;
   lightbox_zoom_max: LightboxZoomMax;
   rating_mode: RatingMode;
+  flag_labels: FlagLabels | null;
+  flag_legend_enabled: boolean;
   default_sort: GallerySortKey;
   default_sort_dir: SortDir;
   headline: string | null;
@@ -404,6 +409,8 @@ export interface AppSettings {
   high_res_previews: boolean;
   auto_header_enabled: boolean;
   rating_mode: RatingMode;
+  flag_labels: FlagLabels | null;
+  flag_legend_enabled: boolean;
   preset_presentation: GalleryPreset | null;
   preset_collaboration: GalleryPreset | null;
   admin_grid_mode: AdminGridMode;
@@ -488,6 +495,8 @@ export interface AppSettingsUpdate {
   high_res_previews?: boolean;
   auto_header_enabled?: boolean;
   rating_mode?: RatingMode;
+  flag_labels?: FlagLabels | null;
+  flag_legend_enabled?: boolean;
   preset_presentation?: GalleryPreset | null;
   preset_collaboration?: GalleryPreset | null;
   admin_grid_mode?: AdminGridMode;

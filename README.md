@@ -49,7 +49,7 @@ are very welcome.
 ## Highlights
 
 - **Two gallery modes** — *Showcase* (a polished, view-only gallery) or *Review* (clients flag, like, comment), with an optional per-gallery switch that lets clients flip a Showcase into Review themselves.
-- **Client feedback** — color flags, 1–5 star ratings, or **both side by side** (an instance-wide choice), per-person likes, comments, and **freehand annotations** drawn right on a photo — with a zoom slider in the review lightbox so clients can check detail before deciding.
+- **Client feedback** — color flags, 1–5 star ratings, or **both side by side** (an instance-wide choice), with your own names for the colors and an optional legend for clients, per-person likes, comments, and **freehand annotations** drawn right on a photo — with a zoom slider in the review lightbox so clients can check detail before deciding.
 - **Collections** — multi-select photos into named, downloadable sets; admin *and* clients can build them.
 - **Content search** *(optional)* — find photos by what's *in* them ("car at sunset"), in a gallery or across your whole library, via an opt-in on-device AI model. Without it, **All Photos** still browses everything and filters by name, gallery, and IPTC keywords.
 - **Client uploads** — optionally let visitors contribute photos, with an optional **approval queue**; opt in per gallery to accept large originals and PSD/PSB/TIFF working files.

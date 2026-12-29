@@ -13,6 +13,8 @@ import { JustifiedGrid } from "@/components/JustifiedGrid";
 import { WindowedFixedGrid } from "@/components/WindowedFixedGrid";
 import { Loader2, AlertCircle, Check } from "lucide-react";
 import { isDoubleClick } from "@/lib/double-click";
+import { FLAG_COLORS } from "@/lib/flags";
+import { useFlagLabel } from "@/components/chrome/FlagLabels";
 import { Icons } from "@/lib/ui-icons";
 import { OverlayPill } from "@/components/chrome/OverlayPill";
 import { MediaBadge } from "@/components/chrome/MediaBadge";
@@ -24,13 +26,6 @@ function extensionOf(filename: string): string {
   const i = filename.lastIndexOf(".");
   return i >= 0 ? filename.slice(i + 1).toUpperCase() : "FILE";
 }
-
-const FLAG_COLORS: { value: ColorFlag; bg: string }[] = [
-  { value: "green",  bg: "bg-green-500" },
-  { value: "red",    bg: "bg-red-500" },
-  { value: "yellow", bg: "bg-yellow-400" },
-  { value: "blue",   bg: "bg-blue-400" },
-];
 
 const DEFAULT_FEATURES: CollabFeatures = { colorFlags: true, ratingMode: "flags", likes: false, comments: true, annotations: false };
 const DEFAULT_PRESENTATION: GridPresentation = {
@@ -271,9 +266,7 @@ const PhotoTile = memo(function PhotoTile({
   bright: boolean;
 }) {
   const t = useTranslations("gallery.grid");
-  // Semantic flag names (Select/Reject/Maybe/Favourite) — same vocabulary as the lightbox, so the
-  // flag means the same thing wherever the client meets it.
-  const tf = useTranslations("gallery.lightbox.flagLabels");
+  const flagLabel = useFlagLabel();
   const starsUI = showsStars(features.ratingMode);
   const flagUI = showsFlags(features.ratingMode);
 
@@ -366,7 +359,7 @@ const PhotoTile = memo(function PhotoTile({
           ((flagUI && effectiveFlag !== "none") || (starsUI && effectiveRating > 0)) && (
           <div className="absolute top-2 right-2 flex items-center gap-1.5 sm:group-hover:opacity-0 transition-opacity pointer-events-none">
             {flagUI && effectiveFlag !== "none" && (
-              <div className={`w-3.5 h-3.5 rounded-full ring-2 ring-white shadow-[0_0_3px_rgba(0,0,0,0.6)] ${activeFlagColor?.bg ?? ""}`} />
+              <div role="img" aria-label={flagLabel(effectiveFlag)} className={`w-3.5 h-3.5 rounded-full ring-2 ring-white shadow-[0_0_3px_rgba(0,0,0,0.6)] ${activeFlagColor?.bg ?? ""}`} />
             )}
             {starsUI && effectiveRating > 0 && (
               <StarRating
@@ -418,8 +411,8 @@ const PhotoTile = memo(function PhotoTile({
                           e.stopPropagation();
                           if (!isDoubleClick(e)) onFlag(img.id, effectiveFlag === f.value ? "none" : f.value);
                         }}
-                        title={tf(f.value)}
-                        aria-label={tf(f.value)}
+                        title={flagLabel(f.value)}
+                        aria-label={flagLabel(f.value)}
                         aria-pressed={effectiveFlag === f.value}
                         className={`w-7 h-7 sm:w-5 sm:h-5 rounded-full transition-all outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-1 focus-visible:ring-offset-black/40 ${f.bg} ${
                           effectiveFlag === f.value

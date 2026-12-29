@@ -12,8 +12,10 @@ import { markAuthenticated, clearAuthenticated } from "@/lib/auth";
 import { GalleryTree } from "@/components/admin/GalleryTree";
 import { AdminThemeProvider } from "@/components/admin/AdminThemeProvider";
 import { AdminDndProvider } from "@/components/admin/AdminDnd";
+import { FlagLabelsProvider } from "@/components/chrome/FlagLabels";
 import { useAdminMobileHeader } from "@/store/adminMobileHeader";
 import { useAdminRealtime } from "@/hooks/useAdminRealtime";
+import { useUnsavedSettingsGuard } from "@/hooks/useSettingsAutosave";
 import { resolveOpenerFont } from "@/lib/gallery-fonts";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -102,6 +104,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   // Instance-wide live updates (gallery created / renamed / moved / deleted out of band).
   useAdminRealtime(checked);
+  useUnsavedSettingsGuard();
 
   const { data: galleries = [] } = useQuery({
     queryKey: ["galleries"],
@@ -296,6 +299,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   return (
     <AdminThemeProvider>
+    <FlagLabelsProvider labels={appSettings?.flag_labels}>
     <AdminDndProvider>
     <div className="flex h-dvh bg-background text-foreground overflow-hidden">
       {/* Sidebar: static column on md+, off-canvas drawer below md (single mounted element). */}
@@ -366,6 +370,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       <CloseDrawerOnNav onChange={closeDrawer} />
     </Suspense>
     </AdminDndProvider>
+    </FlagLabelsProvider>
     </AdminThemeProvider>
   );
 }

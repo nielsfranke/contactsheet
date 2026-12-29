@@ -258,7 +258,7 @@ export function GalleryDetailDialogs({
             <DialogTitle>{t("votingSummary")}</DialogTitle>
           </DialogHeader>
           <div className="max-h-[60vh] overflow-y-auto">
-            <VotingSummary galleryId={id} embedded />
+            <VotingSummary galleryId={id} ratingMode={adminSettings?.rating_mode ?? "flags"} embedded />
           </div>
         </DialogContent>
       </Dialog>

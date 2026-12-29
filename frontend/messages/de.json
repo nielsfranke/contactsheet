@@ -40,6 +40,7 @@
     },
     "photoCount": "{count, plural, =0 {Keine Fotos} one {# Foto} other {# Fotos}}",
     "subGalleryCount": "{count, plural, one {# Galerie} other {# Galerien}}",
+    "flagLegend": "Bedeutung der Farben",
     "flags": {
       "green": "Grün",
       "red": "Rot",
@@ -125,6 +126,7 @@
       "exif": "Aufnahmedaten",
       "iptc": "Fotoinfos",
       "flag": "Markierung:",
+      "flagLegend": "Bedeutung der Farben",
       "rating": "Bewertung:",
       "flagLabels": {
         "green": "Auswählen",
@@ -648,6 +650,7 @@
         "viewed": "hat die Galerie geöffnet",
         "downloaded": "hat Fotos heruntergeladen"
       },
+      "flagRemoved": "entfernte eine Markierung",
       "commentedPreview": "kommentierte: „{preview}“",
       "annotatedPreview": "annotierte: „{preview}“",
       "secondsAgo": "vor {n} Sek.",
@@ -1077,7 +1080,13 @@
       "ratingStyleHint": "Wie Prüfer Fotos in der gesamten Instanz bewerten — Farbmarkierungen, 1–5 Sterne oder beides nebeneinander. Das Umschalten ist verlustfrei; vorhandene Markierungen und Sterne bleiben immer erhalten.",
       "ratingModeFlags": "Farbmarkierungen",
       "ratingModeStars": "Sterne 1–5",
-      "ratingModeBoth": "Beides"
+      "ratingModeBoth": "Beides",
+      "flagLabels": "Namen der Farbmarkierungen",
+      "flagLabelsNotSaved": "Noch nicht gespeichert. Die Namen stehen noch hier.",
+      "flagLabelsRetry": "Erneut versuchen",
+      "flagLabelsHint": "Was jede Farbe bei Ihnen bedeutet, z. B. „Zur Lieferung ausgewählt“. Kunden sehen diese Namen in den Filtern und in der Großansicht (hinter dem „?“), in jeder Sprache genau so wie eingetippt. Ein leeres Feld behält den eingebauten Namen.",
+      "flagLegend": "Legende über den Fotos",
+      "flagLegendHint": "Zeigt Kunden in Review-Galerien zusätzlich direkt über den Fotos, was jede Farbe bedeutet."
     },
     "gallery": {
       "title": "Galerie-Einstellungen",

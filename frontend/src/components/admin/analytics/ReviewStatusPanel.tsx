@@ -8,6 +8,7 @@ import { Heart, MessageCircle, Star, Users } from "lucide-react";
 import { pctOf } from "@/lib/analytics";
 import { showsFlags, showsStars, type ColorFlag, type RatingMode, type ReviewStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useFlagLabel } from "@/components/chrome/FlagLabels";
 
 interface Props {
   status: ReviewStatus;
@@ -33,7 +34,7 @@ const BAR_FILL = "bg-primary [html.accent-gradient_&]:bg-[image:var(--primary-gr
  */
 export function ReviewStatusPanel({ status, ratingMode }: Props) {
   const t = useTranslations("admin.analytics");
-  const tfl = useTranslations("gallery.lightbox.flagLabels");
+  const flagLabel = useFlagLabel();
   const { images, reviewed } = status;
   const reviewedPct = pctOf(reviewed, images);
   const flagged = images - status.flags.none;
@@ -76,15 +77,15 @@ export function ReviewStatusPanel({ status, ratingMode }: Props) {
               {FLAG_ORDER.map((f) => {
                 const n = status.flags[f.value];
                 return n > 0 ? (
-                  <div key={f.value} className={f.bg} style={{ width: `${(n / images) * 100}%` }} title={`${f.value === "none" ? t("unflagged") : tfl(f.value)} · ${n}`} />
+                  <div key={f.value} className={f.bg} style={{ width: `${(n / images) * 100}%` }} title={`${f.value === "none" ? t("unflagged") : flagLabel(f.value)} · ${n}`} />
                 ) : null;
               })}
             </div>
             <ul className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
               {FLAG_ORDER.map((f) => (
-                <li key={f.value} className="inline-flex items-center gap-1">
-                  <span className={cn("inline-block h-2 w-2 rounded-full", f.bg)} aria-hidden />
-                  <span>{f.value === "none" ? t("unflagged") : tfl(f.value)}</span>
+                <li key={f.value} className="inline-flex min-w-0 items-center gap-1">
+                  <span className={cn("inline-block h-2 w-2 shrink-0 rounded-full", f.bg)} aria-hidden />
+                  <span className="min-w-0 wrap-anywhere">{f.value === "none" ? t("unflagged") : flagLabel(f.value)}</span>
                   <span className="tabular-nums text-foreground">{status.flags[f.value]}</span>
                 </li>
               ))}

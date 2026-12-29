@@ -9,13 +9,15 @@ import { useTranslations } from "next-intl";
 import { useModeLabels } from "@/lib/mode-labels";
 import { api } from "@/lib/api";
 import { SettingsPageSkeleton } from "@/components/admin/SettingsPageSkeleton";
-import { type LightboxBackdrop, type LightboxZoomMax, type ModeType, type RatingMode } from "@/lib/types";
+import { showsFlags, type LightboxBackdrop, type LightboxZoomMax, type ModeType, type RatingMode } from "@/lib/types";
 import { Icons } from "@/lib/ui-icons";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Toggle } from "@/components/admin/gallery-settings-fields";
+import { FlagNamesEditor } from "@/components/admin/FlagNamesEditor";
 import { SaveStatus } from "@/components/admin/SaveStatus";
 import { useSettingsAutosave } from "@/hooks/useSettingsAutosave";
+import { useFlagNameEdits } from "@/store/flag-name-edits";
 import { PresetEditorModal } from "@/components/admin/PresetEditorModal";
 
 const MODES: { value: ModeType; descKey: string; icon: React.ReactNode }[] = [
@@ -47,6 +49,7 @@ export default function GalleryDefaultsPage() {
   const t = useTranslations("settings.galleryDefaults");
   const modeLabels = useModeLabels();
   const { save, status } = useSettingsAutosave();
+  const namesFailed = useFlagNameEdits((s) => s.failed);
   const [editMode, setEditMode] = useState<ModeType | null>(null);
 
   const { data: settings, isLoading } = useQuery({
@@ -69,7 +72,8 @@ export default function GalleryDefaultsPage() {
     <div className="p-6 max-w-xl space-y-6">
       <div className="flex items-center justify-between gap-4">
         <h1 className="text-xl font-semibold text-foreground">{t("title")}</h1>
-        <SaveStatus status={status} />
+        {/* Names still waiting for another try: a later save of something else doesn't make it "Saved". */}
+        <SaveStatus status={namesFailed && showsFlags(effRatingMode) && status !== "saving" ? "error" : status} />
       </div>
 
       <section className="rounded-lg border border-border bg-card/50 p-5 space-y-4">
@@ -186,7 +190,8 @@ export default function GalleryDefaultsPage() {
           <h2 className="text-sm font-medium text-foreground">{t("ratingStyle")}</h2>
           <p className="text-xs text-muted-foreground mt-1">{t("ratingStyleHint")}</p>
         </div>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="@container">
+        <div className="grid grid-cols-1 gap-2 @md:grid-cols-3">
           {RATING_MODES.map((opt) => {
             const active = effRatingMode === opt.value;
             const flagGlyph = (
@@ -201,17 +206,32 @@ export default function GalleryDefaultsPage() {
                 key={opt.value}
                 type="button"
                 onClick={() => save({ rating_mode: opt.value })}
-                className={`flex min-w-0 items-center justify-center gap-2 rounded-md border p-3 transition-colors ${
+                className={`flex min-w-0 items-center justify-center gap-2 rounded-md border p-3 transition-colors @md:flex-col @md:px-1.5 ${
                   active ? "border-primary ring-1 ring-primary" : "border-border hover:border-muted-foreground"
                 }`}
               >
-                {opt.value !== "stars" && flagGlyph}
-                {opt.value !== "flags" && starGlyph}
-                <span className="min-w-0 text-center text-sm text-foreground">{t(opt.labelKey)}</span>
+                {/* Above the text once side by side (by the room there is, the sidebar takes some): "Farbmarkierungen" doesn't fit beside it. */}
+                <span className="flex h-4 shrink-0 items-center gap-2">
+                  {opt.value !== "stars" && flagGlyph}
+                  {opt.value !== "flags" && starGlyph}
+                </span>
+                <span className="min-w-0 max-w-full text-center text-sm text-foreground wrap-anywhere">{t(opt.labelKey)}</span>
               </button>
             );
           })}
         </div>
+        </div>
+        {showsFlags(effRatingMode) && (
+          <>
+            <FlagNamesEditor labels={settings.flag_labels} save={save} />
+            <Toggle
+              label={t("flagLegend")}
+              hint={t("flagLegendHint")}
+              checked={settings.flag_legend_enabled}
+              onChange={(on) => save({ flag_legend_enabled: on })}
+            />
+          </>
+        )}
       </section>
 
       {editMode && (

@@ -205,3 +205,26 @@ def test_an_open_collection_is_what_gets_downloaded(page, admin, frontend_url):
         page.get_by_role("button", name="Download 2 files").click()
     with zipfile.ZipFile(download.value.path()) as archive:
         assert sorted(archive.namelist()) == ["shot-0.png", "shot-2.png"]
+
+
+def test_a_client_on_a_phone_reads_what_the_colors_mean(browser, admin, frontend_url):
+    """The names are tooltips on the buttons, and a phone has no hover."""
+    gallery, _ = _review_gallery(admin, "Legend")
+    labels = {"green": "Selected for delivery", "blue": "Retouch, please"}
+    assert admin.patch("/api/admin/settings", data={"flag_labels": labels, "flag_legend_enabled": True}).ok
+    phone = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True, locale="en-US")
+    try:
+        page = phone.new_page()
+        page.goto(f"{frontend_url}/g/{gallery['share_token']}")
+        above_photos = page.get_by_role("list", name="What the colors mean")
+        # Own names where there are some, the built-in ones for the rest.
+        for name in ("Selected for delivery", "Reject", "Maybe", "Retouch, please"):
+            above_photos.get_by_text(name).wait_for()
+        page.get_by_role("button", name="shot-0.png").tap()
+        viewer = page.get_by_role("dialog")
+        assert viewer.get_by_role("button", name="Selected for delivery").is_visible()
+        viewer.get_by_role("button", name="What the colors mean").tap()
+        viewer.get_by_role("list", name="What the colors mean").get_by_text("Retouch, please").wait_for()
+    finally:
+        phone.close()
+        assert admin.patch("/api/admin/settings", data={"flag_labels": None, "flag_legend_enabled": False}).ok

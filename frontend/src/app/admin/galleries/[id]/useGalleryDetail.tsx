@@ -10,6 +10,7 @@ import { type DragEndEvent } from "@dnd-kit/core";
 import { useTranslations } from "next-intl";
 import { api } from "@/lib/api";
 import { useAdminDndRegister, useAdminDndActive } from "@/components/admin/AdminDnd";
+import { useFlagLabel } from "@/components/chrome/FlagLabels";
 import { findChildren, findParent, FLAG_GROUP_ORDER, RATING_GROUP_ORDER } from "./parts";
 import type { ColorFlag, Collection, GalleryResponse, ImageResponse } from "@/lib/types";
 import { loadImageList } from "@/lib/image-cache";
@@ -37,14 +38,8 @@ export function useGalleryDetail(id: string) {
   const qc = useQueryClient();
   const t = useTranslations("admin.detail");
   const errorText = useErrorText();
-  const tf = useTranslations("gallery.flags");
-  const tfl = useTranslations("gallery.lightbox.flagLabels");
   const ts = useTranslations("gallery.stars");
-  // One flag vocabulary everywhere: semantic names for the colours, "Unflagged" for none.
-  const flagName = useCallback(
-    (v: string) => (v === "none" ? tf("none") : tfl(v)),
-    [tf, tfl],
-  );
+  const flagName = useFlagLabel();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
