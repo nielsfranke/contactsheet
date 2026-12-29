@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-29
+
 Migration 0055.
 
 ### Added
@@ -1722,7 +1724,8 @@ contract are considered stable as of this release.
   caps (stricter for public uploads).
 - Docker Compose deployment (backend + frontend + nginx); SQLite + local filesystem.
 
-[Unreleased]: https://github.com/nielsfranke/contactsheet/compare/v1.15.0...HEAD
+[Unreleased]: https://github.com/nielsfranke/contactsheet/compare/v1.16.0...HEAD
+[1.16.0]: https://github.com/nielsfranke/contactsheet/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/nielsfranke/contactsheet/compare/v1.14.3...v1.15.0
 [1.14.3]: https://github.com/nielsfranke/contactsheet/compare/v1.14.2...v1.14.3
 [1.14.2]: https://github.com/nielsfranke/contactsheet/compare/v1.14.1...v1.14.2
